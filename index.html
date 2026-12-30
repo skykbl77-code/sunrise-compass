@@ -418,8 +418,9 @@ const openMeteo=(la,lo,from,to)=>ask('o'+la+lo+from,'https://api.open-meteo.com/
   const h=j.hourly;return{src:'open',time:h.time,temp:h.temperature_2m,feel:h.apparent_temperature,rain:h.precipitation_probability,all:h.cloud_cover,low:h.cloud_cover_low,mid:h.cloud_cover_mid,high:h.cloud_cover_high,vis:h.visibility,wind:h.wind_speed_10m};
 });
 async function weather(){
-  const box=$('wx');wx=null;wxKey='';box.hidden=!!window.claude?.use||!!now.never||now.t<Date.now()-36e5;if(box.hidden)return;
+  const box=$('wx');wx=null;wxKey='';box.hidden=!!window.claude?.use||!!now.never;if(box.hidden)return;
   $('wxH').textContent='해 뜰 때 날씨';$('wxD').hidden=true;
+  if(now.t<Date.now()-36e5){$('wxP').textContent='이미 해가 뜬 날짜입니다. ‘다음 일출’을 누르면 날씨가 나옵니다.';return}
   if(now.t>Date.now()+15*864e5){$('wxP').textContent='예보는 약 보름 앞까지만 나옵니다. 날짜가 가까워지면 다시 확인해 주세요.';return}
   const p=place(),la=p.lat.toFixed(2),lo=p.lon.toFixed(2),day=k=>new Date(now.t+k*864e5).toISOString().slice(0,10),key=wxKey=[la,lo,now.t].join();
   $('wxP').textContent='날씨를 받는 중입니다.';
@@ -599,6 +600,7 @@ $('find').onsubmit=async e=>{
   }catch{m.textContent='검색하지 못했습니다. 지도를 눌러 골라 주세요.'}
 };
 
+if(st.date&&!(riseOn(st.date,place()).t>Date.now()-36e5)){st.date=null;save()}   // 지난 날짜로 열리지 않게
 /* 홈 화면 설치와 오프라인 */
 if(!window.claude?.use&&'serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 if(!window.claude?.use&&!matchMedia('(display-mode: standalone)').matches&&!navigator.standalone){
@@ -613,7 +615,7 @@ list();calc();
 if(window.claude?.use)$('pick').hidden=true;
 if(window.claude?.use)$('geo').hidden=true;   // claude.ai는 페이지의 위치 접근을 막는다
 else if(st.i<0&&st.own.name==='내 위치'||!saved)$('geo').click();   // 열자마자 내 위치를 잡는다. 다른 장소를 골라 둔 사람은 그대로 둔다
-let hid=0;document.addEventListener('visibilitychange',()=>{if(document.hidden)hid=Date.now();else if(hid&&Date.now()-hid>6e5)calc()});   // 10분 넘게 떠나 있었으면 새로 계산
+let hid=0;document.addEventListener('visibilitychange',()=>{if(document.hidden)hid=Date.now();else if(hid&&Date.now()-hid>6e5){if(st.date&&now.t<Date.now()-36e5){st.date=null;save()}calc()}});   // 10분 넘게 떠나 있었으면 새로 계산
 setInterval(()=>{if(!st.date&&now.t<=Date.now()||now.never)calc();else tick()},15000);
 }
 </script></body></html>
