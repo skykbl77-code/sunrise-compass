@@ -2,7 +2,7 @@
 <html lang="ko"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>해돋이 나침반</title>
-<meta name="claude:search" content="A Korean-language sunrise compass. Pick a place and date and a round compass dial shows where on the horizon the sun will rise, with the sunrise time and a countdown. On a phone the dial turns with the device and the page changes from deep teal to coral when it points at the sunrise. Also known as a sunrise direction finder or sun compass.">
+<meta name="claude:search" content="A Korean-language sunrise compass. Pick a place and date and a round compass dial shows where on the horizon the sun will rise, with the sunrise time and a countdown. On a phone the dial turns with the device and the page changes from deep teal to coral when it points at the sunrise. A playable scene below shows the sun climbing over a sea horizon, with a time slider, and on its own web address it can add the real mountain ridge in front of the viewer. Also known as a sunrise direction finder or sun compass.">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gowun+Dodum&family=IBM+Plex+Sans+KR:wght@400;600&display=swap">
 <style>
 :root{--bg:#0c4a57;--ink:#fff3e8;--soft:#bfe0e0;--line:#3b7581;--btn:#ffb48f;--btnink:#35130a}
@@ -30,8 +30,14 @@ dt{color:var(--soft);font-size:14px}dd{margin:0;font-size:22px;font-weight:600;l
 .two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 summary{min-height:44px;display:flex;align-items:center;cursor:pointer;color:var(--soft);text-decoration:underline;text-underline-offset:4px}
 details>div{display:grid;gap:10px}
+h2{font:400 26px/1.2 "Gowun Dodum",sans-serif;margin:0 0 12px}
+#sky{display:block;width:100%;height:330px;border-radius:14px;overflow:hidden}#sky text{font-family:"IBM Plex Sans KR",sans-serif;text-anchor:middle}
+.simbar{display:grid;grid-template-columns:110px minmax(0,1fr);gap:14px;align-items:center;margin-top:12px}
+#play{background:var(--btn);color:var(--btnink);border:0;font-weight:600}
+#simT{display:block;font-size:22px;line-height:1.25;font-variant-numeric:tabular-nums}#simS{font-size:14px}
+#sim{border:0;padding:0;accent-color:var(--btn);cursor:pointer}
 aside{display:grid;gap:20px;align-content:start}
-@media(min-width:680px){main{grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);align-items:start}#dial{max-width:520px}}
+@media(min-width:680px){main{grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);align-items:start}#dial{max-width:520px}#simbox{grid-column:1/-1;order:1}}
 @media(prefers-reduced-motion:reduce){body{transition:none}}
 </style></head><body>
 <main>
@@ -42,6 +48,15 @@ aside{display:grid;gap:20px;align-content:start}
   <svg id="dial" viewBox="0 0 400 400" role="img" aria-label="해 뜨는 방향을 표시한 나침반"></svg>
   <button id="start">나침반 켜기</button>
   <p id="note" class="soft" role="status" style="margin-top:10px"></p>
+</section>
+<section id="simbox">
+  <h2>해 뜨는 모습</h2>
+  <svg id="sky" role="img" aria-label="수평선 위로 해가 떠오르는 장면"></svg>
+  <div class="simbar"><button id="play">재생</button><div><strong id="simT"></strong><span id="simS" class="soft"></span></div></div>
+  <input id="sim" type="range" min="-40" max="80" step="0.01" value="12" aria-label="시각 조절">
+  <button id="hill" style="margin:6px 0 12px">앞의 산까지 넣어 계산하기</button>
+  <p id="seen" role="status" style="margin-bottom:8px" hidden></p>
+  <p class="soft" style="font-size:14px"><span id="cap"></span> 해는 실제보다 크게 그렸고, 점선은 해가 지나가는 길입니다.</p>
 </section>
 <aside>
   <dl>
@@ -60,7 +75,7 @@ aside{display:grid;gap:20px;align-content:start}
       <label for="co">위도, 경도 (지도 앱에서 복사해 붙여넣기)<input id="co" placeholder="37.57, 126.98"></label>
       <button id="apply">이 좌표로 보기</button></div></details>
   </div>
-  <p class="soft" style="font-size:14px">평평한 수평선 기준입니다. 산이나 건물이 있으면 해가 더 늦게, 조금 더 남쪽에서 보입니다(북반구 기준).</p>
+  <p class="soft" style="font-size:14px">평평한 수평선 기준입니다. 앞에 산이나 건물이 있으면 해가 더 늦게, 조금 더 남쪽에서 보입니다(북반구 기준).</p>
 </aside>
 </main>
 <script>
@@ -158,7 +173,9 @@ function calc(){
   const y=day.slice(0,4),a=riseOn(y+'-06-21',p),b=riseOn(y+'-12-21',p);
   $('year').setAttribute('d',a.never||b.never?'':`M${xy(a.az,108)}A108 108 0 0 ${a.az<b.az?1:0} ${xy(b.az,108)}`);
   $('sol').innerHTML=a.never||b.never?'':[['하지',a.az],['동지',b.az]].map(([t,z])=>`<text class="up" data-a="${z+(t==='하지'?-1:1)*(a.az<b.az?1:-1)*14}" data-r="108" font-size="14" fill="#7a3014">${t}</text>`).join('');
-  turn(shown);tick();face();
+  turn(shown);tick();face();aim();
+  if(ridge&&ridgeKey!==[p.lat,p.lon,Math.round(r.az)].join())ridge=null;
+  report();if(st.hill&&!window.claude?.use&&!r.never)hills();
 }
 function tick(){
   if(now.never){$('leftL').textContent='남은 시간';$('left').textContent='없음';return}
@@ -166,6 +183,113 @@ function tick(){
   $('leftL').textContent=m>=0?'남은 시간':'지난 시간';
   $('left').textContent=d>=2?`${d}일 ${h}시간`:(d*24+h?`${d*24+h}시간 `:'')+`${q%60}분`;
 }
+
+/* ---------- 해 뜨는 장면 ---------- */
+function where(ms,p){                   // 그 순간 해의 고도와 방위(도)
+  const d=ms/864e5-.5+2440588-2451545,M=R*(357.5291+.98560028*d);
+  const L=M+R*(1.9148*Math.sin(M)+.02*Math.sin(2*M)+.0003*Math.sin(3*M))+R*102.9372+Math.PI,e=R*23.4397;
+  const dec=Math.asin(Math.sin(e)*Math.sin(L)),ra=Math.atan2(Math.sin(L)*Math.cos(e),Math.cos(L));
+  const H=R*(280.16+360.9856235*d+p.lon)-ra,f=p.lat*R;
+  return{alt:Math.asin(Math.sin(f)*Math.sin(dec)+Math.cos(f)*Math.cos(dec)*Math.cos(H))/R,
+    az:mod(Math.atan2(Math.sin(H),Math.cos(H)*Math.sin(f)-Math.tan(dec)*Math.cos(f))/R+180)};
+}
+const bend=h=>{h=Math.max(h,-1);return .0156/Math.tan((h+10.3/(h+5.11))*R)};   // 대기가 해를 띄워 보이는 정도(도)
+const HUES=[[-8,'#0a2b3a','#1f5566','#0a2a35'],[-4,'#1d5a70','#f58f68','#17485a'],[0,'#5c9bab','#ffb078','#2d6b78'],[5,'#74b8d0','#ffe2b4','#3b8594'],[14,'#62b3dc','#d9eef2','#3f92a6']];
+const mix=(a,b,k)=>'#'+[1,3,5].map(i=>Math.round(parseInt(a.substr(i,2),16)*(1-k)+parseInt(b.substr(i,2),16)*k).toString(16).padStart(2,'0')).join('');
+const STARS=[[.08,.16],[.17,.42],[.27,.1],[.36,.3],[.48,.14],[.58,.38],[.67,.2],[.78,.09],[.86,.34],[.94,.18]];
+/* 산 능선: AWS 공개 지형 타일(Terrain Tiles)에서 보는 곳 둘레 60km의 높이를 읽는다 */
+const tiles=new Map();
+const tile=(z,x,y)=>{const u=`https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${z}/${x}/${y}.png`;
+  if(!tiles.has(u))tiles.set(u,(async()=>{
+    const res=await fetch(u);if(!res.ok)throw Error(res.status);
+    const im=await createImageBitmap(await res.blob(),{colorSpaceConversion:'none',premultiplyAlpha:'none'});
+    const c=document.createElement('canvas');c.width=c.height=256;const g=c.getContext('2d',{willReadFrequently:true});g.drawImage(im,0,0);
+    const d=g.getImageData(0,0,256,256).data,o=new Float32Array(65536);
+    for(let i=0;i<65536;i++)o[i]=d[i*4]*256+d[i*4+1]+d[i*4+2]/256-32768;return o})().catch(e=>{tiles.delete(u);throw e}));
+  return tiles.get(u)};
+const px=(la,lo,z)=>{const n=256*2**z,q=Math.sin(la*R);return[(lo+180)/360*n-.5,(.5-Math.log((1+q)/(1-q))/(4*Math.PI))*n-.5]};
+function go2(la,lo,az,d){const q=d/6371e3,a=la*R,b=Math.asin(Math.sin(a)*Math.cos(q)+Math.cos(a)*Math.sin(q)*Math.cos(az*R));
+  return[b/R,lo+Math.atan2(Math.sin(az*R)*Math.sin(q)*Math.cos(a),Math.cos(q)-Math.sin(a)*Math.sin(b))/R]}
+async function ridgeFor(p,from,to){
+  const pts=[[px(p.lat,p.lon,12),12]],rays=[];
+  for(let a=from;a<=to;a+=.5)for(let d=300;d<6e4;d*=1.02){const z=d<8000?12:10,[la,lo]=go2(p.lat,p.lon,a,d);rays.push([a,d]);pts.push([px(la,lo,z),z])}
+  const need=new Map(),key=(z,x,y)=>z+'/'+x+'/'+y,wx=(z,x)=>mod(x,256*2**z);
+  for(const[[x,y],z]of pts)for(const i of[0,1])for(const j of[0,1]){const X=wx(z,Math.floor(x)+i)>>8,Yy=(Math.floor(y)+j)>>8;need.set(key(z,X,Yy),[z,X,Yy])}
+  const got=new Map(await Promise.all([...need].map(async([k,v])=>[k,await tile(...v)])));
+  const h=([[x,y],z])=>{const u=Math.floor(x),v=Math.floor(y),a=x-u,b=y-v,g=(i,j)=>{const X=wx(z,u+i),Yy=v+j;return got.get(key(z,X>>8,Yy>>8))[(Yy&255)*256+(X&255)]};
+    return(g(0,0)*(1-a)+g(1,0)*a)*(1-b)+(g(0,1)*(1-a)+g(1,1)*a)*b};
+  const eye=Math.max(0,h(pts[0]))+1.6,out=[];
+  rays.forEach(([a,d],i)=>{const e=Math.atan2(h(pts[i+1])-eye-d*d*.87/(2*6371e3),d)/R,l=out.at(-1);   // 지구 곡률과 대기 굴절 반영
+    if(!l||l[0]!==a)out.push([a,Math.max(0,e),d]);else if(e>l[1]){l[1]=e;l[2]=d}});
+  return out;
+}
+let ridge=null,ridgeKey='',seen=null,END=80;
+const crest=a=>{if(!ridge)return 0;const i=(ridge[0][0]+mod(a-ridge[0][0])-ridge[0][0])*2,j=Math.floor(i);return j+1>=ridge.length?0:ridge[j][1]*(1-i+j)+ridge[j+1][1]*(i-j)};
+const clock=ms=>new Intl.DateTimeFormat('ko-KR',{timeZone:place().tz,hour:'numeric',minute:'2-digit'}).format(ms);
+async function hills(){
+  const p=place(),span=Math.round(now.az),key=[p.lat,p.lon,span].join();
+  if(key===ridgeKey)return;
+  ridge=null;seen=null;ridgeKey=key;report('산 높이를 읽는 중입니다.');
+  try{const v=await ridgeFor(p,span-55,span+75);if(ridgeKey!==key)return;ridge=v;report()}
+  catch{if(ridgeKey===key){ridgeKey='';report('지형 자료를 받지 못했습니다. 인터넷 연결을 확인하고 다시 눌러 주세요.')}}
+}
+function report(msg){
+  const on=!!ridge&&!now.never;END=80;seen=null;$('seen').hidden=!on&&!msg;$('hill').hidden=on||!!window.claude?.use;
+  $('cap').textContent=on?'맑은 날, 지형만 넣은 모습입니다. 건물과 나무는 빠져 있습니다. 지형 자료: Mapzen Terrain Tiles.':'맑은 날 바다에서 보는 모습입니다.'+(window.claude?.use?'':' 산을 넣으면 이 지역의 지형 자료를 AWS 서버에서 받아 옵니다.');
+  if(on){
+    const p=place();
+    for(let m=0;m<=360;m+=.25){const c=where(now.t+shift+m*6e4,p);if(c.alt+bend(c.alt)+.266>=crest(c.az)){seen={m,az:c.az};break}}
+    if(!seen)msg='이 방향은 산이 높아 해 뜨고 6시간 안에는 해가 보이지 않습니다.';
+    else if(seen.m<1.5)msg='해 뜨는 쪽에 가리는 산이 없습니다. 일출 시각에 바로 보입니다.';
+    else{const q=ridge.reduce((b,v)=>Math.abs(wrap(v[0]-seen.az))<Math.abs(wrap(b[0]-seen.az))?v:b);
+      msg=`산을 넘어 ${clock(now.t+seen.m*6e4)}에 보입니다. 일출보다 ${Math.round(seen.m)}분 늦고, 방위는 ${Math.round(seen.az)%360}°입니다. 가리는 능선은 약 ${q[2]<1000?Math.round(q[2]/100)*100+'m':(q[2]/1000).toFixed(q[2]<1e4?1:0)+'km'} 앞에 있습니다.${q[2]<1000?' 아주 가까운 언덕이라 오차가 클 수 있습니다.':''}`;
+      END=Math.max(80,Math.ceil(seen.m+15))}
+  }
+  $('sim').max=END;if(msg)$('seen').textContent=msg;sky();
+}
+$('hill').onclick=()=>{st.hill=true;save();ridgeKey='';hills()};
+let shift=0;
+function aim(){                         // 표에 나온 일출 시각에 정확히 해 윗부분이 닿도록 맞춤
+  shift=0;if(now.never)return;const p=place();
+  for(let i=0;i<4;i++){const a=where(now.t+shift,p).alt,b=where(now.t+shift+6e4,p).alt;shift-=(a+.833)/(b-a)*6e4}
+}
+function sky(){
+  $('simbox').hidden=!!now.never;if(now.never)return;
+  const W=$('sky').clientWidth;if(!W)return;
+  const p=place(),m=+$('sim').value,hor=232,H=330,k=Math.max(W/44,10),rad=13,at=q=>where(now.t+shift+q*6e4,p);
+  const a0=at(0),mid=a0.az+wrap(at(END).az-a0.az)/2,X=a=>W/2+wrap(a-mid)*k,Y=h=>hor-(h+bend(h)+.266)*k+rad;
+  const c=at(m),x=X(c.az),y=Y(c.alt);
+  let i=HUES.findIndex(v=>v[0]>c.alt);i=i<0?HUES.length-1:Math.max(1,i);
+  const A=HUES[i-1],B=HUES[i],q=Math.max(0,Math.min(1,(c.alt-A[0])/(B[0]-A[0]))),[top,low,sea]=[1,2,3].map(j=>mix(A[j],B[j],q));
+  const star=Math.max(0,Math.min(1,(-4.5-c.alt)/3)),glow=Math.max(0,Math.min(1,(c.alt+8)/6))*Math.max(.35,1-Math.max(0,c.alt)/22),up=Math.max(0,Math.min(1,(c.alt+.833)/1.5));
+  let path='',axis='',shine='';
+  for(let t=-10;t<=END;t+=2){const v=at(t);path+=(path?'L':'M')+X(v.az).toFixed(1)+' '+Y(v.alt).toFixed(1)}
+  for(let a=Math.ceil((mid-W/2/k)/10)*10;a<=mid+W/2/k;a+=10){const u=X(a);if(u<24||u>W-24)continue;const nm=mod(a)%45===0?names[mod(a)/22.5]:'';
+    axis+=`<path d="M${u} ${hor}v8" stroke="#fff3e8" stroke-width="1.5"/>`+(Math.abs(u-X(a0.az))<30?'':`<text x="${u}" y="${hor+24}" font-size="13" fill="#fff3e8">${mod(a)}°${nm?' '+nm:''}</text>`)}
+  for(let j=0;j<6;j++)shine+=`<rect x="${x-(22-j*2)}" y="${hor+5+j*15}" width="${44-j*4}" height="4" rx="2" fill="#ffd9a8" opacity="${(up*(.85-j*.12)).toFixed(2)}"/>`;
+  let land='';
+  if(ridge){land=`M0 ${hor+1}`;for(let u=0;u<=W+4;u+=4)land+=`L${u} ${(hor-crest(mid+(u-W/2)/k)*k).toFixed(1)}`;land+=`L${W+4} ${hor+1}z`}
+  $('sky').setAttribute('viewBox',`0 0 ${W} ${H}`);
+  $('sky').innerHTML=`<defs><linearGradient id="g1" x1="0" y1="0" x2="0" y2="1"><stop stop-color="${top}"/><stop offset="1" stop-color="${low}"/></linearGradient>
+<radialGradient id="g2"><stop stop-color="#ffd08a" stop-opacity=".95"/><stop offset="1" stop-color="#ff8f66" stop-opacity="0"/></radialGradient><clipPath id="c1"><rect width="${W}" height="${hor}"/></clipPath></defs>
+<rect width="${W}" height="${hor}" fill="url(#g1)"/>
+${star?STARS.map(([u,v])=>`<circle cx="${u*W}" cy="${v*hor}" r="1.4" fill="#fff3e8" opacity="${star.toFixed(2)}"/>`).join(''):''}
+<g clip-path="url(#c1)"><circle cx="${x}" cy="${Math.min(y,hor)}" r="150" fill="url(#g2)" opacity="${glow.toFixed(2)}"/>
+<path d="${path}" fill="none" stroke="#fff3e8" stroke-width="2" stroke-dasharray="2 7" stroke-linecap="round" opacity=".85"/>
+<circle cx="${x}" cy="${y}" r="${rad}" fill="${mix('#e5331f','#fff0b8',Math.max(0,Math.min(1,c.alt/9)))}"/></g>
+${land?`<path d="${land}" fill="${mix(sea,'#0a2329',.55)}"/><rect y="${hor}" width="${W}" height="${H-hor}" fill="${mix(sea,'#0a2329',.55)}"/>`:`<rect y="${hor}" width="${W}" height="${H-hor}" fill="${sea}"/>${shine}`}${axis}
+<path d="M${X(a0.az)} ${hor+2}l7 12h-14z" fill="#fff3e8"/><text x="${X(a0.az)}" y="${hor+32}" font-size="15" font-weight="600" fill="#fff3e8" stroke="${land?mix(sea,'#0a2329',.55):sea}" stroke-width="4" paint-order="stroke">해 뜨는 곳 ${Math.round(a0.az)%360}°</text>`;
+  const n=Math.round(m),hh=c.alt+bend(c.alt);
+  $('simT').textContent=new Intl.DateTimeFormat('ko-KR',{timeZone:p.tz,hour:'numeric',minute:'2-digit'}).format(now.t+m*6e4);
+  $('simS').textContent=(n<0?`해 뜨기 ${-n}분 전`:n?`해 뜨고 ${n}분 뒤`:'지금 막 해가 뜹니다')+(seen&&seen.m>=1.5&&m>=0&&m<seen.m?' · 아직 산 뒤에 있음':n>0?` · 높이 ${hh.toFixed(0)}° · 방위 ${Math.round(c.az)%360}°`:'');
+}
+let playing=0,pt=0;
+function stop(){cancelAnimationFrame(playing);playing=0;$('play').textContent='재생'}
+function run(t){const v=+$('sim').value+Math.min(100,t-(pt||t))/1000*8;pt=t;$('sim').value=v;sky();if(v>=END)stop();else playing=requestAnimationFrame(run)}   // 1초에 8분씩
+$('play').onclick=()=>{if(playing)return stop();if(+$('sim').value>=END-1)$('sim').value=-40;else if(!pt)$('sim').value=-40;pt=0;$('play').textContent='멈춤';playing=requestAnimationFrame(run)};
+$('sim').oninput=()=>{stop();pt=1;sky()};
+const ro=new ResizeObserver(()=>{if(now)sky()});ro.observe($('sky'));
+
 let live=false,hit=false,tilt=false,rough=false;
 const text=(i,s)=>{if($(i).textContent!==s)$(i).textContent=s};
 function face(){
