@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>해돋이 나침반</title>
+<meta name="claude:search" content="A Korean-language sunrise compass. Pick a place and date and a round compass dial shows where on the horizon the sun will rise, with the sunrise time and a countdown. On a phone the dial turns with the device and the page changes from deep teal to coral when it points at the sunrise. Also known as a sunrise direction finder or sun compass.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gowun+Dodum&family=IBM+Plex+Sans+KR:wght@400;600&display=swap">
+<style>
+:root{--bg:#0c4a57;--ink:#fff3e8;--soft:#bfe0e0;--line:#3b7581;--btn:#ffb48f;--btnink:#35130a}
+.hit{--bg:#ff8f66;--ink:#35130a;--soft:#5a2413;--line:#d96b43;--btn:#35130a;--btnink:#fff3e8}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{margin:0;min-height:100vh;color-scheme:dark;background:var(--bg);color:var(--ink);font:16px/1.55 "IBM Plex Sans KR",system-ui,sans-serif;transition:background .4s;overflow-x:clip}
+main{max-width:1040px;margin:auto;padding:20px max(16px,4vw) 40px;display:grid;gap:20px 48px}
+h1{font:400 26px/1.1 "Gowun Dodum",sans-serif;margin:0}
+#say{font:400 clamp(34px,9vw,48px)/1.1 "Gowun Dodum",sans-serif;margin:14px 0 6px;word-break:keep-all}
+p{margin:0;word-break:keep-all}
+.soft{color:var(--soft)}
+#dial{display:block;width:100%;max-width:440px;margin:auto}
+#dial text{font-family:"IBM Plex Sans KR",sans-serif;font-weight:600;text-anchor:middle;dominant-baseline:central}
+button,select,input{font:inherit;min-height:46px;border-radius:12px;border:1px solid var(--line);background:transparent;color:var(--ink);padding:8px 14px;width:100%}
+select option{background:#0c4a57;color:#fff3e8}
+.hit input{color-scheme:light}.hit select option{background:#ff8f66;color:#35130a}
+button{cursor:pointer}
+#start{background:var(--btn);color:var(--btnink);border:0;font-weight:600;min-height:54px}
+:focus-visible{outline:3px solid var(--btn);outline-offset:2px}
+dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));margin:0;border-top:1px solid var(--line)}
+dl div{padding:12px 0;border-bottom:1px solid var(--line)}
+dt{color:var(--soft);font-size:14px}dd{margin:0;font-size:22px;font-weight:600;line-height:1.3;font-variant-numeric:tabular-nums}
+.set{display:grid;gap:12px}.set label{font-size:14px;color:var(--soft);display:grid;gap:4px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+summary{min-height:44px;display:flex;align-items:center;cursor:pointer;color:var(--soft);text-decoration:underline;text-underline-offset:4px}
+details>div{display:grid;gap:10px}
+aside{display:grid;gap:20px;align-content:start}
+@media(min-width:680px){main{grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);align-items:start}#dial{max-width:520px}}
+@media(prefers-reduced-motion:reduce){body{transition:none}}
+</style></head><body>
+<main>
+<section>
+  <h1>해돋이 나침반</h1>
+  <p id="say" aria-live="off"></p>
+  <p id="sub" class="soft"></p>
+  <svg id="dial" viewBox="0 0 400 400" role="img" aria-label="해 뜨는 방향을 표시한 나침반"></svg>
+  <button id="start">나침반 켜기</button>
+  <p id="note" class="soft" role="status" style="margin-top:10px"></p>
+</section>
+<aside>
+  <dl>
+    <div><dt>일출 시각</dt><dd id="rise"></dd></div>
+    <div><dt id="leftL">남은 시간</dt><dd id="left"></dd></div>
+    <div><dt>해 뜨는 방위</dt><dd id="az"></dd></div>
+    <div><dt>밝아지기 시작</dt><dd id="dawn"></dd></div>
+  </dl>
+  <div class="set">
+    <label for="place">장소<select id="place"></select></label>
+    <button id="geo">내 위치 사용</button>
+    <p id="near" class="soft" style="font-size:14px">가까운 도시를 고르면 됩니다. 수십 km 차이로는 방향이 1°도 달라지지 않습니다.</p>
+    <label for="date">날짜<input id="date" type="date" min="1950-01-01" max="2099-12-31"></label>
+    <div class="two"><button id="next">다음 일출</button><button id="ny">새해 첫 해돋이</button></div>
+    <details><summary>좌표 직접 입력</summary><div>
+      <label for="co">위도, 경도 (지도 앱에서 복사해 붙여넣기)<input id="co" placeholder="37.57, 126.98"></label>
+      <button id="apply">이 좌표로 보기</button></div></details>
+  </div>
+  <p class="soft" style="font-size:14px">평평한 수평선 기준입니다. 산이나 건물이 있으면 해가 더 늦게, 조금 더 남쪽에서 보입니다(북반구 기준).</p>
+</aside>
+</main>
+<script>
+{
+const $=i=>document.getElementById(i),R=Math.PI/180,mod=(a,n=360)=>((a%n)+n)%n,wrap=a=>mod(a+180)-180;
+
+/* ---------- 태양 계산: SunCalc(BSD-2, © Vladimir Agafonkin)와 같은 공식 ---------- */
+function sun(ms,lat,lon,h0){            // ms: 그 지역 정오 근처의 시각, h0: 태양 고도(도)
+  const d=ms/864e5-.5+2440588-2451545,lw=-lon*R,phi=lat*R,n=Math.round(d-.0009-lw/(2*Math.PI));
+  const ds=.0009+lw/(2*Math.PI)+n,M=R*(357.5291+.98560028*ds);
+  const L=M+R*(1.9148*Math.sin(M)+.02*Math.sin(2*M)+.0003*Math.sin(3*M))+R*102.9372+Math.PI;
+  const dec=Math.asin(Math.sin(R*23.4397)*Math.sin(L));
+  const c=(Math.sin(h0*R)-Math.sin(phi)*Math.sin(dec))/(Math.cos(phi)*Math.cos(dec));
+  if(!(Math.abs(c)<=1))return{never:c>1?'night':'day'};
+  const noon=ds+.0053*Math.sin(M)-.0069*Math.sin(2*L),w=Math.acos(c);
+  const az=Math.acos(Math.max(-1,Math.min(1,(Math.sin(dec)-Math.sin(phi)*Math.sin(h0*R))/(Math.cos(phi)*Math.cos(h0*R)))))/R;
+  return{t:(noon-w/(2*Math.PI)+2451545+.5-2440588)*864e5,az};
+}
+
+/* ---------- 자기 편각: WMM-2025(미국 NOAA/영국 BGS, 2029년 11월까지 유효) ---------- */
+const WMM={
+g:[0,-29351.8,-1410.8,-2556.6,2951.1,1649.3,1361,-2404.1,1243.8,453.6,895,799.5,55.7,-281.1,12.1,-233.2,368.9,187.2,-138.7,-142,20.9,64.4,63.8,76.9,-115.7,-40.9,14.9,-60.7,79.5,-77,-8.8,59.3,15.8,2.5,-11.1,14.2,23.2,10.8,-17.5,2,-21.7,16.9,15,-16.8,0.9,4.6,7.8,3,-0.2,-2.5,-13.1,2.4,8.6,-8.7,-12.9,-1.3,-6.4,0.2,2,-1,-0.6,-0.9,1.5,0.9,-2.7,-3.9,2.9,-1.5,-2.5,2.4,-0.6,-0.1,-0.6,-0.1,1.1,-1,-0.2,2.6,-2,-0.2,0.3,1.2,-1.3,0.6,0.6,0.5,-0.1,-0.4,-0.2,-1.3,-0.7],
+h:[0,0,4545.4,0,-3133.6,-815.1,0,-56.6,237.5,-549.5,0,278.6,-133.9,212,-375.6,0,45.4,220.2,-122.9,43,106.1,0,-18.4,16.8,48.8,-59.8,10.9,72.7,0,-48.9,-14.4,-1,23.4,-7.4,-25.1,-2.3,0,7.1,-12.6,11.4,-9.7,12.7,0.7,-5.2,3.9,0,-24.8,12.2,8.3,-3.3,-5.2,7.2,-0.6,0.8,10,0,3.3,0,2.4,5.3,-9.1,0.4,-4.2,-3.8,0.9,-9.1,0,0,2.9,-0.6,0.2,0.5,-0.3,-1.2,-1.7,-2.9,-1.8,-2.3,0,-1.3,0.7,1,-1.4,0,0.6,-0.1,0.8,0.1,-1,0.1,0.2],
+dg:[0,12,9.7,-11.6,-5.2,-8,-1.3,-4.2,0.4,-15.6,-1.6,-2.4,-6,5.6,-7,0.6,1.4,0,0.6,2.2,0.9,-0.2,-0.4,0.9,1.2,-0.9,0.3,0.9,0,-0.1,-0.1,0.5,-0.1,-0.8,-0.8,0.8,-0.1,0.2,0,0.5,-0.1,0.3,0.2,0,0.2,0,-0.1,0.1,0.3,-0.3,0,0.3,-0.1,0.1,-0.1,0.1,0,0.1,0.1,0,-0.3,0,-0.1,-0.1,0,0,0,0,0,0,0,-0.1,0,0,-0.1,-0.1,-0.1,-0.1,0,0,0,0,0,0,0.1,0,0,0,-0.1,0,-0.1],
+dh:[0,0,-21.5,0,-27.7,-12.1,0,4,-0.3,-4.1,0,-1.1,4.1,1.6,-4.4,0,-0.5,2.2,0.4,1.7,1.9,0,0.3,-1.6,-0.4,0.9,0.7,0.9,0,0.6,0.5,-0.8,0,-1,0.6,-0.2,0,-0.2,0.5,-0.4,0.4,-0.5,-0.6,0.3,0.2,0,-0.3,0.3,-0.3,0.3,0.2,-0.1,-0.2,0.4,0.1,0,0,0,-0.2,0.1,-0.1,0.1,0,-0.1,0.2,0,0,0,0.1,0,0.1,0,0,0.1,0,0,0,0,0,0,0,-0.1,0.1,0,0,0,0,0,0,0,-0.1]};
+function declination(lat,lon,ms){
+  const yr=Math.max(2024.8,Math.min(2030,1970+ms/31556952e3))-2025,N=12,at=(n,m)=>n*(n+1)/2+m;
+  const a=6378.137,e2=.00669437999014,s=Math.sin(lat*R),c=Math.cos(lat*R),rc=a/Math.sqrt(1-e2*s*s);
+  const xp=rc*c,zp=rc*(1-e2)*s,r=Math.hypot(xp,zp),x=zp/r,z=Math.max(1e-9,xp/r),P=[1],D=[0],S=[1];
+  let bx=0,by=0,bz=0;
+  for(let n=1;n<=N;n++)for(let m=0;m<=n;m++){
+    const i=at(n,m);
+    if(n===m){const j=at(n-1,m-1);P[i]=z*P[j];D[i]=z*D[j]+x*P[j]}
+    else{const j=at(n-1,m),k=m>n-2?0:((n-1)**2-m*m)/((2*n-1)*(2*n-3)),q=m>n-2?0:at(n-2,m);
+      P[i]=x*P[j]-k*(k?P[q]:0);D[i]=x*D[j]-z*P[j]-k*(k?D[q]:0)}
+    S[i]=m?S[i-1]*Math.sqrt((n-m+1)*(m===1?2:1)/(n+m)):S[at(n-1,0)]*(2*n-1)/n;
+    const g=WMM.g[i]+yr*WMM.dg[i],h=WMM.h[i]+yr*WMM.dh[i],f=(6371.2/r)**(n+2);
+    const C=Math.cos(m*lon*R),Q=Math.sin(m*lon*R),p=P[i]*S[i],dp=-D[i]*S[i];
+    bz-=f*(g*C+h*Q)*(n+1)*p;by+=f*(g*Q-h*C)*m*p;bx-=f*(g*C+h*Q)*dp;
+  }
+  const psi=Math.asin(x)-lat*R;
+  return Math.atan2(by/z,bx*Math.cos(psi)-bz*Math.sin(psi))/R;
+}
+
+/* ---------- 장소와 날짜 ---------- */
+const HERE=Intl.DateTimeFormat().resolvedOptions().timeZone||'Asia/Seoul';
+const places=[['서울',37.566,126.978],['강릉 정동진',37.691,129.034],['포항 호미곶',36.077,129.569],['울산 간절곶',35.359,129.361],['부산 해운대',35.159,129.160],['제주 성산일출봉',33.458,126.942],['여수 향일암',34.592,127.803],['인천',37.456,126.705],['대전',36.350,127.385],['대구',35.871,128.601],['광주',35.160,126.853],['독도',37.241,131.865],
+['수원',37.264,127.029],['춘천',37.881,127.730],['원주',37.342,127.920],['강릉',37.752,128.876],['속초',38.207,128.592],['청주',36.642,127.489],['충주',36.991,127.926],['천안',36.815,127.114],['세종',36.480,127.289],['서산',36.785,126.450],['전주',35.824,127.148],['군산',35.968,126.737],['목포',34.812,126.392],['순천',34.951,127.487],['안동',36.568,128.730],['포항',36.019,129.343],['경주',35.856,129.225],['울산',35.538,129.311],['창원',35.228,128.681],['진주',35.180,128.108],['거제',34.880,128.621],['울릉도',37.484,130.906],['제주시',33.500,126.531],['서귀포',33.254,126.560]].map(([name,lat,lon])=>({name,lat,lon,tz:'Asia/Seoul'}));
+const spots=new Set(['강릉 정동진','포항 호미곶','울산 간절곶','부산 해운대','제주 성산일출봉','여수 향일암','독도']);
+let saved=false,st={i:0,own:null,date:null};       // date가 null이면 항상 다음 일출
+try{const s=JSON.parse(localStorage.getItem('sunrise1'));if(s&&(s.i===-1?s.own&&isFinite(s.own.lat)&&isFinite(s.own.lon):places[s.i])){st=s;saved=true}}catch{}
+const save=()=>{try{localStorage.setItem('sunrise1',JSON.stringify(st))}catch{}};
+const place=()=>st.i<0?{...st.own,tz:HERE}:places[st.i];
+const dayIn=(ms,tz)=>{const p={};for(const x of new Intl.DateTimeFormat('en-US',{timeZone:tz,year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(ms))p[x.type]=x.value;return`${p.year}-${p.month}-${p.day}`};
+const addDay=(s,n)=>new Date(Date.parse(s+'T00:00Z')+n*864e5).toISOString().slice(0,10);
+function noonOf(day,tz){                // 그 지역 정오의 UTC 시각
+  const u=Date.parse(day+'T12:00Z'),p={};
+  for(const x of new Intl.DateTimeFormat('en-US',{timeZone:tz,hourCycle:'h23',year:'numeric',month:'numeric',day:'numeric',hour:'numeric',minute:'numeric'}).formatToParts(u))p[x.type]=+x.value;
+  return u-(Date.UTC(p.year,p.month-1,p.day,p.hour,p.minute)-u);
+}
+const riseOn=(day,p,h=-.833)=>sun(noonOf(day,p.tz),p.lat,p.lon,h);
+const names=['북','북북동','북동','동북동','동','동남동','남동','남남동','남','남남서','남서','서남서','서','서북서','북서','북북서'];
+const nameOf=a=>names[Math.round(mod(a)/22.5)%16];
+
+/* ---------- 나침반 그림 ---------- */
+const xy=(a,r)=>[200+r*Math.sin(a*R),200-r*Math.cos(a*R)].map(v=>v.toFixed(1));
+let ticks='';
+for(let a=0;a<360;a+=5)ticks+=`<path d="M${xy(a,168)}L${xy(a,a%30?160:152)}" stroke="#35130a" stroke-width="${a%30?1.2:2.6}"/>`;
+$('dial').innerHTML=`<path d="M200 2l13 21h-26z" fill="var(--ink)"/>
+<g id="rose"><circle cx="200" cy="200" r="172" fill="#ffe0cb"/>${ticks}
+<path id="year" fill="none" stroke="#ffab84" stroke-width="16"/><g id="sol"></g>
+${[['북',0],['동',90],['남',180],['서',270]].map(([t,a])=>`<text class="up" data-a="${a}" data-r="134" fill="#0c4a57" font-size="24">${t}</text>`).join('')}
+<g id="ray"><path d="M200 200L188 62h24z" fill="#ff8f66"/><circle cx="200" cy="38" r="26" fill="#e5331f"/><circle cx="200" cy="38" r="26" fill="none" stroke="#ffe0cb" stroke-width="4"/></g></g>
+<circle cx="200" cy="200" r="50" fill="#0c4a57"/><text id="mid" x="200" y="193" fill="#fff3e8" font-size="29"></text><text id="mid2" x="200" y="220" fill="#bfe0e0" font-size="14"></text>`;
+let shown=0;
+function turn(h){                       // h: 화면 위쪽이 향한 진북 기준 방위
+  shown=h;$('rose').setAttribute('transform',`rotate(${-h} 200 200)`);
+  for(const t of document.querySelectorAll('.up')){const[x,y]=xy(+t.dataset.a,+t.dataset.r);t.setAttribute('x',x);t.setAttribute('y',y);t.setAttribute('transform',`rotate(${h} ${x} ${y})`)}
+}
+
+/* ---------- 계산 결과 표시 ---------- */
+let now=null,decl=0,sel='';
+function calc(){
+  const p=place(),today=dayIn(Date.now(),p.tz);
+  let day=st.date||today,r=riseOn(day,p);
+  if(!st.date&&r.t<=Date.now())r=riseOn(day=addDay(today,1),p);
+  now=r;sel=day;decl=declination(p.lat,p.lon,Date.now());
+  if($('date').value!==day&&document.activeElement!==$('date'))$('date').value=day;
+  const hm=t=>new Intl.DateTimeFormat('ko-KR',{timeZone:p.tz,hour:'numeric',minute:'2-digit'}).format(t);
+  $('ray').style.display=r.never?'none':'';
+  if(r.never){for(const i of['rise','az'])$(i).textContent='없음'}
+  else{$('rise').textContent=hm(r.t);$('az').textContent=`${Math.round(r.az)%360}° ${nameOf(r.az)}`;$('ray').setAttribute('transform',`rotate(${r.az} 200 200)`)}
+  const dw=riseOn(day,p,-6);$('dawn').textContent=dw.t?hm(dw.t):'없음';
+  // 1년 동안 해 뜨는 방향이 움직이는 범위
+  const y=day.slice(0,4),a=riseOn(y+'-06-21',p),b=riseOn(y+'-12-21',p);
+  $('year').setAttribute('d',a.never||b.never?'':`M${xy(a.az,108)}A108 108 0 0 ${a.az<b.az?1:0} ${xy(b.az,108)}`);
+  $('sol').innerHTML=a.never||b.never?'':[['하지',a.az],['동지',b.az]].map(([t,z])=>`<text class="up" data-a="${z+(t==='하지'?-1:1)*(a.az<b.az?1:-1)*14}" data-r="108" font-size="14" fill="#7a3014">${t}</text>`).join('');
+  turn(shown);tick();face();
+}
+function tick(){
+  if(now.never){$('leftL').textContent='남은 시간';$('left').textContent='없음';return}
+  const m=Math.round((now.t-Date.now())/6e4),q=Math.abs(m),d=Math.floor(q/1440),h=Math.floor(q%1440/60);
+  $('leftL').textContent=m>=0?'남은 시간':'지난 시간';
+  $('left').textContent=d>=2?`${d}일 ${h}시간`:(d*24+h?`${d*24+h}시간 `:'')+`${q%60}분`;
+}
+let live=false,hit=false,tilt=false,rough=false;
+const text=(i,s)=>{if($(i).textContent!==s)$(i).textContent=s};
+function face(){
+  const p=place(),[,mo,da]=sel.split('-').map(Number),when=`${mo}월 ${da}일 ${p.name}`;
+  if(now.never){hit=false;document.body.classList.remove('hit');text('say',now.never==='night'?'종일 해가 뜨지 않습니다':'종일 해가 지지 않습니다');text('sub',when);text('mid','–');text('mid2','');return}
+  const df=wrap(now.az-shown),n=Math.round(Math.abs(df));
+  if(live){
+    const was=hit;hit=!tilt&&Math.abs(df)<(was?6:4);     // 경계에서 깜빡이지 않게 여유를 둠
+    if(hit&&!was)try{navigator.vibrate?.(80)}catch{}
+    text('say',tilt?'휴대폰을 눕혀 주세요':hit?'이쪽에서 해가 뜹니다':`${df>0?'오른쪽':'왼쪽'}으로 ${n}°`);
+    text('mid',`${Math.round(mod(shown))%360}°`);text('mid2',nameOf(shown));
+    text('sub',rough?'센서가 부정확합니다. 휴대폰을 8자로 몇 번 돌려 주세요.':when);
+  }else{hit=false;text('say',`${nameOf(now.az)}쪽에서 뜹니다`);text('sub',when+' · 위가 북쪽인 그림입니다');text('mid',`${Math.round(now.az)%360}°`);text('mid2','해 방위')}
+  document.body.classList.toggle('hit',hit);
+}
+
+/* ---------- 휴대폰 방향 센서 ---------- */
+let goal=null,abs=false,raf=0;
+function onTurn(e){
+  let h;
+  if(typeof e.webkitCompassHeading==='number'){                 // 아이폰
+    if(e.webkitCompassAccuracy<0&&e.webkitCompassHeading<0)return;
+    h=e.webkitCompassHeading;rough=e.webkitCompassAccuracy<0||e.webkitCompassAccuracy>25;
+  }else if((e.type==='deviceorientationabsolute'||e.absolute)&&e.alpha!=null){   // 안드로이드
+    if(e.type==='deviceorientationabsolute')abs=true;else if(abs)return;
+    h=360-e.alpha;
+  }else return;
+  const scr=screen.orientation?.angle??window.orientation??0;
+  const up=Math.cos((e.beta||0)*R)*Math.cos((e.gamma||0)*R);   // 1이면 화면이 하늘을 향함
+  tilt=up<(tilt?.5:.4);
+  goal=mod(h+scr+decl);                        // 자북 → 진북 보정
+  if(!live){live=true;shown=goal;$('start').hidden=true;$('note').textContent='휴대폰을 눕혀 들고 화면 위쪽 삼각형에 붉은 해를 맞추세요. 자석 케이스와 금속은 멀리해 주세요.'}
+  raf||=requestAnimationFrame(step);
+}
+function step(){raf=0;if(!live)return;const d=wrap(goal-shown);turn(mod(shown+(Math.abs(d)<.1?d:d*.2)));face();if(Math.abs(d)>=.1)raf=requestAnimationFrame(step)}
+let perms=null,motion='';
+if(window.claude?.use)claude.use('permissions').then(async p=>{perms=p;motion=await p?.state?.('motion')}).catch(()=>{});
+const NOPE='여기서는 방향 센서를 쓸 수 없습니다. 휴대폰의 Safari나 Chrome에서 이 페이지를 열어 주세요. 그림의 각도를 일반 나침반과 함께 써도 됩니다.';
+$('start').onclick=async()=>{
+  const note=$('note');note.textContent='센서를 기다리는 중입니다.';
+  if(motion==='unavailable'){note.textContent=NOPE;return}
+  try{
+    if(perms&&motion!=='granted'){await perms.request(['motion']);motion=await perms.state?.('motion')}
+    if(typeof DeviceOrientationEvent!=='undefined'&&DeviceOrientationEvent.requestPermission&&await DeviceOrientationEvent.requestPermission()!=='granted'){
+      note.textContent='방향 센서 권한이 거부되었습니다. 브라우저를 완전히 닫았다 다시 열고 허용해 주세요.';return}
+  }catch(e){note.textContent=e?.name==='NotAllowedError'&&motion==='granted'?'버튼을 한 번 더 눌러 주세요.':NOPE;return}
+  addEventListener('deviceorientationabsolute',onTurn);addEventListener('deviceorientation',onTurn);
+  setTimeout(()=>{if(!live)note.textContent=NOPE},2000);
+};
+
+/* ---------- 조작 ---------- */
+function list(){
+  const grp=(label,spot)=>{const g=document.createElement('optgroup');g.label=label;
+    g.append(...places.map((p,i)=>[p,i]).filter(([p])=>spots.has(p.name)===spot).sort((a,b)=>a[1]&&b[1]?a[0].name.localeCompare(b[0].name,'ko'):a[1]-b[1]).map(([p,i])=>new Option(p.name,i)));return g};
+  $('place').replaceChildren(grp('도시',false),grp('해돋이 명소',true));
+  if(st.own)$('place').add(new Option(`${st.own.name} (${st.own.lat.toFixed(2)}, ${st.own.lon.toFixed(2)})`,-1),0);
+  $('place').value=st.i;
+}
+const go=()=>{save();list();calc()};
+$('place').onchange=e=>{st.i=+e.target.value;go()};
+$('date').onchange=e=>{if(e.target.value&&e.target.validity.valid){st.date=e.target.value;go()}};
+$('next').onclick=()=>{st.date=null;go()};
+$('ny').onclick=()=>{const p=place(),t=dayIn(Date.now(),p.tz),y=+t.slice(0,4),d=y+'-01-01';st.date=t===d&&riseOn(d,p).t>Date.now()?d:y+1+'-01-01';go()};
+const own=(name,lat,lon)=>{st.own={name,lat,lon};st.i=-1;go()};
+$('apply').onclick=()=>{
+  const[a,b,x]=$('co').value.trim().replace(/[()°]/g,'').split(/[\s,]+/);
+  if(!a||!b||x||!(Math.abs(a)<=89.9)||!(Math.abs(b)<=180)){$('note').textContent='좌표를 37.57, 126.98처럼 위도, 경도 순서로 입력해 주세요.';$('note').scrollIntoView({block:'center'});return}
+  own('입력한 좌표',+a,+b);
+};
+$('geo').onclick=()=>{
+  const b=$('geo'),fail=e=>{b.disabled=false;b.textContent='내 위치 다시 시도';$('near').textContent=(e?.code===1?'위치 권한이 꺼져 있습니다. 브라우저 설정에서 이 사이트의 위치를 허용해 주세요.':e?.code===3?'위치 확인이 너무 오래 걸렸습니다. 창가나 실외에서 다시 시도해 주세요.':'위치를 읽지 못했습니다. 휴대폰의 위치 서비스가 켜져 있는지 확인해 주세요.')+' 가까운 도시를 골라도 방향은 거의 같습니다.'};
+  if(!navigator.geolocation)return fail();
+  b.disabled=true;b.textContent='위치 확인 중';
+  try{navigator.geolocation.getCurrentPosition(p=>{b.disabled=false;b.textContent='내 위치 새로고침';own('내 위치',p.coords.latitude,p.coords.longitude)},fail,{timeout:15000,maximumAge:3e5})}catch{fail()}
+};
+list();calc();
+if(window.claude?.use)$('geo').hidden=true;   // claude.ai는 페이지의 위치 접근을 막는다
+else if(st.i<0&&st.own.name==='내 위치'||!saved)$('geo').click();   // 열자마자 내 위치를 잡는다. 다른 장소를 골라 둔 사람은 그대로 둔다
+setInterval(()=>{if(!st.date&&now.t<=Date.now()||now.never)calc();else tick()},15000);
+}
+</script></body></html>
