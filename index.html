@@ -27,7 +27,7 @@ select option{background:#0c4a57;color:#fff3e8}
 button{cursor:pointer}
 #start{background:var(--btn);color:var(--btnink);border:0;font-weight:600;min-height:54px}
 :focus-visible{outline:3px solid var(--btn);outline-offset:2px}
-dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));margin:0;border-top:1px solid var(--line)}
+dl{display:grid;column-gap:12px;grid-template-columns:repeat(2,minmax(0,1fr));margin:0;border-top:1px solid var(--line)}
 dl div{padding:12px 0;border-bottom:1px solid var(--line)}
 dt{color:var(--soft);font-size:14px}dd{margin:0;font-size:22px;font-weight:600;line-height:1.3;font-variant-numeric:tabular-nums}
 .set{display:grid;gap:12px}.set label{font-size:14px;color:var(--soft);display:grid;gap:4px}
@@ -76,10 +76,10 @@ aside{display:grid;gap:20px;align-content:start}
   <section id="wx" hidden>
     <h2 id="wxH" style="margin-bottom:4px"></h2><p id="wxP" class="soft" role="status"></p>
     <dl id="wxD" style="margin-top:12px" hidden>
-      <div><dt>구름</dt><dd id="wxC"></dd></div><div><dt>비나 눈 올 확률</dt><dd id="wxR"></dd></div>
+      <div><dt>구름</dt><dd id="wxC"></dd></div><div><dt id="wxRL">비나 눈</dt><dd id="wxR"></dd></div>
       <div><dt>기온</dt><dd id="wxT"></dd></div><div><dt>바람</dt><dd id="wxW"></dd></div>
     </dl>
-    <p class="soft" style="font-size:14px;margin-top:8px">예보: <a href="https://open-meteo.com/" style="color:inherit">Open-Meteo.com</a>. 약 1km 단위로 줄인 위치를 보내 받아 옵니다.</p>
+    <p class="soft" style="font-size:14px;margin-top:8px">예보: <a id="wxS" href="https://www.met.no/en" style="color:inherit">노르웨이 기상청(MET Norway)</a>, CC BY 4.0. 약 1km 단위로 줄인 위치를 보내 받아 옵니다.</p>
   </section>
   <div class="set">
     <label for="place">장소<select id="place"></select></label>
@@ -397,44 +397,60 @@ $('play').onclick=()=>{if(playing)return stop();if(+$('sim').value>=END-1)$('sim
 $('sim').oninput=()=>{stop();pt=1;sky()};
 const ro=new ResizeObserver(()=>{if(now)sky()});ro.observe($('sky'));
 
-/* ---------- 해 뜰 때 날씨(Open-Meteo) ---------- */
+/* ---------- 해 뜰 때 날씨: 노르웨이 기상청이 기본, 안 되거나 약 9일보다 멀면 Open-Meteo ---------- */
 const wxGot=new Map();let wxKey='',wx=null;
+async function ask(key,url,read){        // 30분 동안은 받아 둔 것을 쓴다
+  const old=wxGot.get(key);if(old&&Date.now()-old.at<18e5)return old.v;
+  const c=new AbortController(),stop=setTimeout(()=>c.abort(),12000);
+  try{const res=await fetch(url,{signal:c.signal});if(!res.ok)throw res.status;const v=read(await res.json());if(!v.time.length)throw 0;wxGot.set(key,{at:Date.now(),v});return v}finally{clearTimeout(stop)}
+}
+const metNo=(la,lo)=>ask('m'+la+lo,`https://api.met.no/weatherapi/locationforecast/2.0/complete?lat=${la}&lon=${lo}`,j=>{
+  const o={src:'met',time:[],temp:[],feel:[],rain:[],mm:[],all:[],low:[],mid:[],high:[],vis:[],fog:[],wind:[]};
+  for(const x of j.properties.timeseries){
+    const q=x.data.instant.details,h=x.data.next_1_hours,w=h||x.data.next_6_hours;
+    o.time.push(Date.parse(x.time)/1e3);o.temp.push(q.air_temperature);o.feel.push(q.apparent_air_temperature);o.all.push(q.cloud_area_fraction);o.low.push(q.cloud_area_fraction_low);o.mid.push(q.cloud_area_fraction_medium);o.high.push(q.cloud_area_fraction_high);
+    o.fog.push(q.fog_area_fraction);o.wind.push(q.wind_speed);o.mm.push(w?.details?.precipitation_amount);o.rain.push(w?.details?.probability_of_precipitation);
+  }
+  return o;
+});
+const openMeteo=(la,lo,from,to)=>ask('o'+la+lo+from,'https://api.open-meteo.com/v1/forecast?'+new URLSearchParams({latitude:la,longitude:lo,start_date:from,end_date:to,timezone:'GMT',timeformat:'unixtime',wind_speed_unit:'ms',
+  hourly:'temperature_2m,apparent_temperature,precipitation_probability,cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high,visibility,wind_speed_10m'}),j=>{
+  const h=j.hourly;return{src:'open',time:h.time,temp:h.temperature_2m,feel:h.apparent_temperature,rain:h.precipitation_probability,all:h.cloud_cover,low:h.cloud_cover_low,mid:h.cloud_cover_mid,high:h.cloud_cover_high,vis:h.visibility,wind:h.wind_speed_10m};
+});
 async function weather(){
-  const box=$('wx');wx=null;wxKey='';box.hidden=!!window.claude?.use||!!now.never||now.t<Date.now()-864e5;if(box.hidden)return;
+  const box=$('wx');wx=null;wxKey='';box.hidden=!!window.claude?.use||!!now.never||now.t<Date.now()-36e5;if(box.hidden)return;
   $('wxH').textContent='해 뜰 때 날씨';$('wxD').hidden=true;
   if(now.t>Date.now()+15*864e5){$('wxP').textContent='예보는 약 보름 앞까지만 나옵니다. 날짜가 가까워지면 다시 확인해 주세요.';return}
-  const p=place(),day=k=>new Date(now.t+k*864e5).toISOString().slice(0,10),key=[p.lat.toFixed(2),p.lon.toFixed(2),day(0)].join();wxKey=key;
-  let d=wxGot.get(key);
-  if(!d||Date.now()-d.at>18e5){
-    $('wxP').textContent='날씨를 받는 중입니다.';
-    try{
-      const v=await fetch('https://api.open-meteo.com/v1/forecast?'+new URLSearchParams({latitude:p.lat.toFixed(2),longitude:p.lon.toFixed(2),start_date:day(0),end_date:day(.5),timezone:'GMT',timeformat:'unixtime',wind_speed_unit:'ms',
-        hourly:'temperature_2m,apparent_temperature,precipitation_probability,cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high,visibility,wind_speed_10m'}),{signal:AbortSignal.timeout?.(15000)});
-      if(!v.ok)throw v.status;const h=(await v.json()).hourly;if(!Array.isArray(h?.time))throw 0;
-      d={at:Date.now(),h};wxGot.set(key,d);
-    }catch(e){if(wxKey===key)$('wxP').textContent=e===429?'무료 날씨 서버에 요청이 몰려 지금은 받을 수 없습니다. 와이파이나 데이터로 바꿔 보거나 나중에 다시 열어 주세요.':'날씨를 받지 못했습니다. 인터넷 연결을 확인하고 앱을 다시 열어 주세요.';return}
-  }
-  if(wxKey!==key)return;wx=d.h;forecast();
+  const p=place(),la=p.lat.toFixed(2),lo=p.lon.toFixed(2),day=k=>new Date(now.t+k*864e5).toISOString().slice(0,10),key=wxKey=[la,lo,now.t].join();
+  $('wxP').textContent='날씨를 받는 중입니다.';
+  let v=null,why;
+  try{v=await metNo(la,lo);if(v.time.at(-1)<now.t/1e3+7200)v=null}catch(e){why=e}
+  if(!v&&wxKey===key)try{v=await openMeteo(la,lo,day(0),day(.5))}catch(e){why=e}
+  if(wxKey!==key)return;
+  if(!v){$('wxP').textContent=why===429?'무료 날씨 서버에 요청이 몰려 지금은 받을 수 없습니다. 와이파이나 데이터로 바꿔 보거나 나중에 다시 열어 주세요.':`날씨를 받지 못했습니다. 인터넷 연결을 확인하고 앱을 다시 열어 주세요.${typeof why==='number'&&why?` (오류 ${why})`:''}`;return}
+  wx=v;forecast();
 }
 function forecast(){                    // 산이나 건물 계산을 했으면 해가 실제로 보이는 시각의 날씨
   if(!wx||now.never)return;
   const late=seen&&seen.m>=1.5?seen.m:0,t=(now.t+late*6e4)/1e3,i=wx.time.reduce((b,v,j)=>Math.abs(v-t)<Math.abs(wx.time[b]-t)?j:b,0);
-  if(Math.abs(wx.time[i]-t)>5400){$('wxP').textContent='이 시각의 예보가 없습니다.';$('wxD').hidden=true;return}
-  const g=k=>{const v=wx[k]?.[i];return typeof v==='number'?v:null},n=(v,u,f=0)=>v===null?'없음':v.toFixed(f).replace(/^-0$/,'0')+u;
-  const low=g('cloud_cover_low'),mid=g('cloud_cover_mid'),high=g('cloud_cover_high'),all=g('cloud_cover'),rain=g('precipitation_probability'),vis=g('visibility'),feel=g('apparent_temperature'),temp=g('temperature_2m');
+  if(Math.abs(wx.time[i]-t)>11000){$('wxP').textContent='이 시각의 예보가 없습니다.';$('wxD').hidden=true;return}
+  const g=k=>{const v=wx[k]?.[i];return typeof v==='number'?v:null},n=(v,u,f=0)=>v===null?'자료 없음':v.toFixed(f).replace(/^-0$/,'0')+u;
+  const low=g('low'),mid=g('mid'),high=g('high'),all=g('all'),rain=g('rain'),mm=g('mm'),vis=g('vis'),fog=g('fog'),feel=g('feel'),temp=g('temp');
   // 낮은 구름은 수평선의 해를 거의 가리고, 높고 얇은 구름은 오히려 노을을 만든다
   const block=low===null?all:Math.min(100,low+(mid||0)*.6+(high||0)*.15);
   let head='해 뜰 때 날씨',why='';
   if(block!==null){
-    if(rain>=60)[head,why]=['해를 보기 어렵겠습니다','비나 눈이 올 가능성이 높습니다.'];
+    if(rain>=60||mm>=.3)[head,why]=['해를 보기 어렵겠습니다','비나 눈이 올 가능성이 높습니다.'];
     else if(block>=75)[head,why]=['해를 보기 어렵겠습니다',low>=50?'낮은 구름이 많습니다.':'구름이 많습니다.'];
-    else if(vis!==null&&vis<3000)[head,why]=['안개로 흐릴 수 있습니다',`보이는 거리가 약 ${(vis/1000).toFixed(1)}km입니다.`];
+    else if(vis!==null&&vis<3000||fog>=30)[head,why]=['안개로 흐릴 수 있습니다',vis!==null?`보이는 거리가 약 ${(vis/1000).toFixed(1)}km입니다.`:'안개가 낄 수 있습니다.'];
     else if(block>=35)[head,why]=['구름 사이로 볼 수 있겠습니다','구름이 어디에 끼느냐에 달려 있습니다.'];
     else[head,why]=['해가 잘 보이겠습니다',high>=30?'높은 구름이 있어 하늘빛이 고울 수 있습니다.':'해를 가릴 구름이 적습니다.'];
   }
   $('wxH').textContent=head;
   $('wxP').textContent=`${clock(wx.time[i]*1e3)} 예보입니다. ${why}`+(now.t-Date.now()>4*864e5?' 아직 날짜가 멀어 바뀔 수 있습니다.':'');
-  $('wxC').textContent=n(all,'%');$('wxR').textContent=n(rain,'%');$('wxW').textContent=n(g('wind_speed_10m'),'m/s',1);
+  $('wxC').textContent=n(all,'%');$('wxW').textContent=n(g('wind'),'m/s',1);
+  $('wxRL').textContent=rain!==null?'비나 눈 올 확률':'비나 눈';$('wxR').textContent=rain!==null?n(rain,'%'):mm===null?'자료 없음':mm<.05?'없음':mm.toFixed(1)+'mm';
+  $('wxS').textContent=wx.src==='met'?'노르웨이 기상청(MET Norway)':'Open-Meteo.com';$('wxS').href=wx.src==='met'?'https://www.met.no/en':'https://open-meteo.com/';
   $('wxT').textContent=n(temp,'°')+(feel!==null&&temp!==null&&Math.abs(feel-temp)>=2?` (체감 ${n(feel,'°')})`:'');
   $('wxD').hidden=false;
 }

@@ -16,7 +16,7 @@ const put = (name, key, res) => caches.open(name).then(c => c.put(key, res)).cat
 
 // 새것을 먼저 받고, 4초 안에 안 오거나 끊겨 있으면 저장해 둔 것을 쓴다
 async function fresh(e, key) {
-  const net = fetch(e.request).then(r => { if (r.ok) e.waitUntil(put(APP, key, r.clone())); return r; });
+  const net = fetch(e.request.mode === 'navigate' ? new Request(e.request.url, { cache: 'no-cache' }) : e.request).then(r => { if (r.ok) e.waitUntil(put(APP, key, r.clone())); return r; });
   net.catch(() => {});
   const old = await caches.match(key);
   if (!old) return net;

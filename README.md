@@ -10,3 +10,4 @@ https://skykbl77-code.github.io/sunrise-compass/
 - `o/`: [Overture Maps](https://overturemaps.org) 건물 2026-12-16.0에서 추린 것. © OpenStreetMap 기여자, [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). 일부 외곽선은 [doi:10.5281/zenodo.8174931](https://doi.org/10.5281/zenodo.8174931). 이 폴더는 ODbL 1.0으로 배포합니다.
 - 지형: [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/)(Mapzen), 자기 편각: WMM-2025
 - 지도 화면: © OpenStreetMap 기여자, [Leaflet](https://leafletjs.com)
+- 날씨: [MET Norway](https://api.met.no/)(CC BY 4.0), 예비로 [Open-Meteo](https://open-meteo.com/)(CC BY 4.0, 비상업용)
