@@ -3,6 +3,10 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>해돋이 나침반</title>
 <meta name="claude:search" content="A Korean-language sunrise compass. Pick a place and date and a round compass dial shows where on the horizon the sun will rise, with the sunrise time and a countdown. On a phone the dial turns with the device and the page changes from deep teal to coral when it points at the sunrise. A playable scene below shows the sun climbing over a sea horizon, with a time slider. A map lets a person tap or search for any place on its own web address, and on its own web address it can add the real mountain ridge and buildings in front of the viewer. Also known as a sunrise direction finder or sun compass.">
+<meta name="theme-color" content="#0c4a57">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png"><link rel="apple-touch-icon" href="icons/apple-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="해돋이 나침반">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gowun+Dodum&family=IBM+Plex+Sans+KR:wght@400;600&display=swap">
 <style>
 :root{--bg:#0c4a57;--ink:#fff3e8;--soft:#bfe0e0;--line:#3b7581;--btn:#ffb48f;--btnink:#35130a}
@@ -90,6 +94,7 @@ aside{display:grid;gap:20px;align-content:start}
       <button id="apply">이 좌표로 보기</button></div></details>
   </div>
   <p class="soft" style="font-size:14px">평평한 수평선 기준입니다. 앞에 산이나 건물이 있으면 해가 더 늦게, 조금 더 남쪽에서 보입니다(북반구 기준).</p>
+  <div id="inst" hidden><button id="install" hidden>앱으로 설치</button><p id="how" class="soft" style="font-size:14px"></p></div>
 </aside>
 </main>
 <script>
@@ -526,6 +531,16 @@ $('find').onsubmit=async e=>{
     else{m.textContent='맞는 곳을 고르세요.';hits.append(...a.map(x=>{const b=document.createElement('button');b.type='button';b.textContent=x.display_name;b.onclick=()=>pick(x);return b}))}
   }catch{m.textContent='검색하지 못했습니다. 지도를 눌러 골라 주세요.'}
 };
+
+/* 홈 화면 설치와 오프라인 */
+if(!window.claude?.use&&'serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+if(!window.claude?.use&&!matchMedia('(display-mode: standalone)').matches&&!navigator.standalone){
+  let ask=null;
+  if(/iPhone|iPad|iPod/.test(navigator.userAgent)||navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1){$('inst').hidden=false;$('how').textContent='앱처럼 쓰려면 사파리에서 공유 버튼을 누르고 ‘홈 화면에 추가’를 고르세요.'}
+  addEventListener('beforeinstallprompt',e=>{e.preventDefault();ask=e;$('inst').hidden=$('install').hidden=false;$('how').textContent=''});
+  $('install').onclick=async()=>{if(!ask)return;const a=ask;ask=null;$('install').hidden=true;a.prompt();const c=await a.userChoice;$('how').textContent=c.outcome==='accepted'?'홈 화면에 설치합니다.':'나중에 크롬 메뉴의 ‘홈 화면에 추가’로도 설치할 수 있습니다.'};
+  addEventListener('appinstalled',()=>{$('install').hidden=true;$('how').textContent='설치했습니다. 홈 화면에서 여세요.'});
+}
 
 list();calc();
 if(window.claude?.use)$('pick').hidden=true;

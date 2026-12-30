@@ -1,0 +1,17 @@
+{
+  "id": "/sunrise-compass/",
+  "name": "해돋이 나침반",
+  "short_name": "해돋이 나침반",
+  "description": "해 뜨는 방향과 시각, 산과 건물을 넘어 해가 보이는 시각을 알려 줍니다.",
+  "lang": "ko",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0c4a57",
+  "theme_color": "#0c4a57",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
