@@ -62,7 +62,7 @@ aside{display:grid;gap:20px;align-content:start}
   <input id="sim" type="range" min="-40" max="80" step="0.01" value="12" aria-label="시각 조절">
   <div id="hillbox" style="margin:6px 0 12px;display:grid;gap:10px"><label for="floor" class="soft" style="font-size:14px;display:grid;gap:4px">내가 있는 층 (땅 위나 1층이면 1)<input id="floor" type="number" inputmode="numeric" min="1" max="120" value="1"></label>
   <label for="apt" class="soft" style="font-size:14px;display:grid;gap:4px">높이를 모르는 아파트를 몇 층으로 볼까요<input id="apt" type="number" inputmode="numeric" min="1" max="120" value="15"></label>
-  <button id="hill">앞의 산과 건물까지 계산하기</button></div>
+  <button id="hill">산과 건물 다시 계산하기</button></div>
   <p id="seen" role="status" style="margin-bottom:8px" hidden></p>
   <p class="soft" style="font-size:14px"><span id="cap"></span> 해는 실제보다 크게 그렸고, 점선은 해가 지나가는 길입니다.</p>
 </section>
@@ -202,7 +202,7 @@ function calc(){
   $('sol').innerHTML=a.never||b.never?'':[['하지',a.az],['동지',b.az]].map(([t,z])=>`<text class="up" data-a="${z+(t==='하지'?-1:1)*(a.az<b.az?1:-1)*14}" data-r="108" font-size="14" fill="#7a3014">${t}</text>`).join('');
   turn(shown);tick();face();aim();
   if(ridge&&ridgeKey!==hillKey(p,r.az))ridge=blocks=null;
-  report();if(st.hill&&!window.claude?.use&&!r.never)hills();
+  report();if(!waiting&&!window.claude?.use&&!r.never)hills();
   weather();
 }
 function tick(){
@@ -226,14 +226,32 @@ const HUES=[[-8,'#0a2b3a','#1f5566','#0a2a35'],[-4,'#1d5a70','#f58f68','#17485a'
 const mix=(a,b,k)=>'#'+[1,3,5].map(i=>Math.round(parseInt(a.substr(i,2),16)*(1-k)+parseInt(b.substr(i,2),16)*k).toString(16).padStart(2,'0')).join('');
 const STARS=[[.08,.16],[.17,.42],[.27,.1],[.36,.3],[.48,.14],[.58,.38],[.67,.2],[.78,.09],[.86,.34],[.94,.18]];
 /* 산 능선: AWS 공개 지형 타일(Terrain Tiles)에서 보는 곳 둘레 60km의 높이를 읽는다 */
+// PNG를 직접 푼다. 캔버스로 읽으면 사파리의 사생활 보호 기능이 값을 조금씩 바꿔 높이가 수백 m씩 틀어질 수 있다
+async function png(buf){
+  const v=new DataView(buf),idat=[];let w,h,type;
+  for(let o=8;o<v.byteLength;){const len=v.getUint32(o),t=v.getUint32(o+4);
+    if(t===0x49484452){w=v.getUint32(o+8);h=v.getUint32(o+12);type=v.getUint8(o+17);if(w!==256||h!==256||v.getUint8(o+16)!==8||type!==2&&type!==6||v.getUint8(o+20))throw Error('png')}
+    else if(t===0x49444154)idat.push(new Uint8Array(buf,o+8,len));
+    o+=len+12}
+  const raw=new Uint8Array(await new Response(new Blob(idat).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer()),n=type===6?4:3,row=w*n,p=new Uint8Array(row*h);
+  if(raw.length<(row+1)*h)throw Error('png');
+  for(let y=0,i=0;y<h;y++){const f=raw[i++];
+    for(let x=0;x<row;x++,i++){const k=y*row+x,A=x>=n?p[k-n]:0,B=y?p[k-row]:0,C=x>=n&&y?p[k-row-n]:0;let q=0;
+      if(f===1)q=A;else if(f===2)q=B;else if(f===3)q=(A+B)>>1;else if(f===4){const e=A+B-C,a=Math.abs(e-A),b=Math.abs(e-B),c=Math.abs(e-C);q=a<=b&&a<=c?A:b<=c?B:C}
+      p[k]=raw[i]+q}}
+  return{p,n};
+}
+async function viaCanvas(blob){          // 직접 풀지 못하는 오래된 브라우저용
+  const u=URL.createObjectURL(blob),im=new Image();
+  try{im.src=u;await im.decode();const c=document.createElement('canvas');c.width=c.height=256;const g=c.getContext('2d',{willReadFrequently:true});g.drawImage(im,0,0);return{p:g.getImageData(0,0,256,256).data,n:4}}finally{URL.revokeObjectURL(u)}
+}
 const tiles=new Map();
 const tile=(z,x,y)=>{const u=`https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${z}/${x}/${y}.png`;
   if(!tiles.has(u))tiles.set(u,(async()=>{
     const res=await fetch(u);if(!res.ok)throw Error(res.status);
-    const im=await createImageBitmap(await res.blob(),{colorSpaceConversion:'none',premultiplyAlpha:'none'});
-    const c=document.createElement('canvas');c.width=c.height=256;const g=c.getContext('2d',{willReadFrequently:true});g.drawImage(im,0,0);
-    const d=g.getImageData(0,0,256,256).data,o=new Float32Array(65536);
-    for(let i=0;i<65536;i++)o[i]=d[i*4]*256+d[i*4+1]+d[i*4+2]/256-32768;return o})().catch(e=>{tiles.delete(u);throw e}));
+    const buf=await res.arrayBuffer();let d;
+    try{d=await png(buf)}catch{d=await viaCanvas(new Blob([buf],{type:'image/png'}))}
+    const o=new Float32Array(65536);for(let i=0;i<65536;i++)o[i]=d.p[i*d.n]*256+d.p[i*d.n+1]+d.p[i*d.n+2]/256-32768;return o})().catch(e=>{tiles.delete(u);throw e}));
   return tiles.get(u)};
 const px=(la,lo,z)=>{const n=256*2**z,q=Math.sin(la*R);return[(lo+180)/360*n-.5,(.5-Math.log((1+q)/(1-q))/(4*Math.PI))*n-.5]};
 function go2(la,lo,az,d){const q=d/6371e3,a=la*R,b=Math.asin(Math.sin(a)*Math.cos(q)+Math.cos(a)*Math.sin(q)*Math.cos(az*R));
@@ -319,11 +337,11 @@ async function hills(){
       +(flats?` 높이를 모르는 아파트 ${flats.toLocaleString()}동은 ${aptF()}층으로 추정했습니다.`:'')
       +(w.high?'':' 둘레 500m에 높은 건물 자료가 없습니다. 아파트가 있는 곳이라면 지도에서 ‘빠진 건물 넣기’로 넣어 주세요.');
     report();
-  }catch{if(ridgeKey===key){ridgeKey='';report('지형 자료를 받지 못했습니다. 인터넷 연결을 확인하고 다시 눌러 주세요.')}}
+  }catch{if(ridgeKey===key){ridgeKey='';report('산과 건물 자료를 받지 못했습니다. 인터넷 연결을 확인하고 아래 단추를 눌러 주세요.')}}
 }
 function report(msg){
-  const on=!!ridge&&!now.never;END=80;seen=null;$('seen').hidden=!on&&!msg;$('hillbox').hidden=!!window.claude?.use;$('hill').hidden=on;if(document.activeElement!==$('apt'))$('apt').value=aptF();if(document.activeElement!==$('floor'))$('floor').value=floor();
-  $('cap').textContent=on?(blocks?.n?'맑은 날의 모습입니다. 나무는 빠져 있고, 높이를 모르는 작은 건물은 3.5m로 넣었습니다. 건물: 국토교통부 GIS건물통합정보(2026.12), Overture Maps(© OpenStreetMap 기여자, ODbL 등). 지형: Mapzen Terrain Tiles.':'맑은 날, 지형만 넣은 모습입니다. 건물과 나무는 빠져 있습니다. 지형: Mapzen Terrain Tiles.'):'맑은 날 바다에서 보는 모습입니다.'+(window.claude?.use?'':' 산과 건물을 넣으면 이 근처의 지형 자료를 AWS에서, 건물 자료를 GitHub에서 받아 옵니다.');
+  const on=!!ridge&&!now.never;END=80;seen=null;$('seen').hidden=!on&&!msg;$('hillbox').hidden=!!window.claude?.use;$('hill').hidden=on||!!ridgeKey;if(document.activeElement!==$('apt'))$('apt').value=aptF();if(document.activeElement!==$('floor'))$('floor').value=floor();
+  $('cap').textContent=on?(blocks?.n?'맑은 날의 모습입니다. 나무는 빠져 있고, 높이를 모르는 작은 건물은 3.5m로 넣었습니다. 건물: 국토교통부 GIS건물통합정보(2026.12), Overture Maps(© OpenStreetMap 기여자, ODbL 등). 지형: Mapzen Terrain Tiles.':'맑은 날, 지형만 넣은 모습입니다. 건물과 나무는 빠져 있습니다. 지형: Mapzen Terrain Tiles.'):'맑은 날 바다에서 보는 모습입니다.'+(window.claude?.use?'':' 산과 건물을 그리려고 이 근처의 지형 자료를 AWS에서, 건물 자료를 GitHub에서 받아 옵니다.');
   if(on){
     const p=place();
     const vis=m=>{const c=where(now.t+shift+m*6e4,p);return c.alt+bend(c.alt)+.266>=top2(c.az)},S=.25,far=v=>v<1000?Math.max(10,Math.round(v/10)*10)+'m':(v/1000).toFixed(v<1e4?1:0)+'km';
@@ -341,7 +359,7 @@ function report(msg){
   }
   $('sim').max=END;if(msg)$('seen').textContent=msg;sky();paint();forecast();
 }
-$('hill').onclick=()=>{st.hill=true;save();ridgeKey='';hills()};
+$('hill').onclick=()=>{ridgeKey='';hills()};
 $('floor').onchange=e=>{st.floor=+e.target.value;st.floor=floor();save();e.target.value=st.floor;if(ridge)hills()};
 $('apt').onchange=e=>{st.apt=count(e.target.value,15);save();e.target.value=st.apt;if(ridge)hills()};
 let map=null,pin=null,layer=null;
@@ -353,7 +371,7 @@ function paint(){                       // 계산에 들어간 건물을 지도�
   const p=place();if(pin)pin.setLatLng([p.lat,p.lon]);else pin=L.circleMarker([p.lat,p.lon],{radius:9,color:'#fff',weight:3,fillColor:'#e5331f',fillOpacity:1}).addTo(map);
   pin.bringToFront();
 }
-let shift=0;
+let waiting=false,shift=0;
 function aim(){                         // 표에 나온 일출 시각에 정확히 해 윗부분이 닿도록 맞춤
   shift=0;if(now.never)return;const p=place();
   for(let i=0;i<4;i++){const a=where(now.t+shift,p).alt,b=where(now.t+shift+6e4,p).alt;shift-=(a+.833)/(b-a)*6e4}
@@ -537,19 +555,19 @@ function list(){
   if(st.own)$('place').add(new Option(`${st.own.name} (${st.own.lat.toFixed(2)}, ${st.own.lon.toFixed(2)})`,-1),0);
   $('place').value=st.i;
 }
-const go=()=>{save();list();calc()};
+const go=()=>{waiting=false;save();list();calc()};
 $('place').onchange=e=>{st.i=+e.target.value;go()};
 $('date').onchange=e=>{if(e.target.value&&e.target.validity.valid){st.date=e.target.value;go()}};
 $('next').onclick=()=>{st.date=null;go()};
 $('ny').onclick=()=>{const p=place(),t=dayIn(Date.now(),p.tz),y=+t.slice(0,4),d=y+'-01-01';st.date=t===d&&riseOn(d,p).t>Date.now()?d:y+1+'-01-01';go()};
-const own=(name,lat,lon)=>{st.own={name,lat,lon};st.i=-1;go()};
+const own=(name,lat,lon)=>{waiting=false;st.own={name,lat,lon};st.i=-1;go()};
 $('apply').onclick=()=>{
   const[a,b,x]=$('co').value.trim().replace(/[()°]/g,'').split(/[\s,]+/);
   if(!a||!b||x||!(Math.abs(a)<=89.9)||!(Math.abs(b)<=180)){$('note').textContent='좌표를 37.57, 126.98처럼 위도, 경도 순서로 입력해 주세요.';$('note').scrollIntoView({block:'center'});return}
   own('입력한 좌표',+a,+b);
 };
 $('geo').onclick=()=>{
-  const b=$('geo'),fail=e=>{b.disabled=false;b.textContent='내 위치 다시 시도';$('near').textContent=(e?.code===1?'위치 권한이 꺼져 있습니다. 브라우저 설정에서 이 사이트의 위치를 허용해 주세요.':e?.code===3?'위치 확인이 너무 오래 걸렸습니다. 창가나 실외에서 다시 시도해 주세요.':'위치를 읽지 못했습니다. 휴대폰의 위치 서비스가 켜져 있는지 확인해 주세요.')+' 가까운 도시를 골라도 방향은 거의 같습니다.'};
+  const b=$('geo'),fail=e=>{if(waiting){waiting=false;calc()}b.disabled=false;b.textContent='내 위치 다시 시도';$('near').textContent=(e?.code===1?'위치 권한이 꺼져 있습니다. 브라우저 설정에서 이 사이트의 위치를 허용해 주세요.':e?.code===3?'위치 확인이 너무 오래 걸렸습니다. 창가나 실외에서 다시 시도해 주세요.':'위치를 읽지 못했습니다. 휴대폰의 위치 서비스가 켜져 있는지 확인해 주세요.')+' 가까운 도시를 골라도 방향은 거의 같습니다.'};
   if(!navigator.geolocation)return fail();
   b.disabled=true;b.textContent='위치 확인 중';
   try{navigator.geolocation.getCurrentPosition(p=>{b.disabled=false;b.textContent='내 위치 새로고침';own('내 위치',p.coords.latitude,p.coords.longitude)},fail,{timeout:15000,maximumAge:3e5})}catch{fail()}
@@ -559,7 +577,7 @@ let adding=false;
 const PICK='지도에서 고른 곳';
 function choose(name,la,lo,zoom){
   lo=wrap(lo);if(Math.abs(la)>85)return;
-  st.hill=true;own(name,+la.toFixed(6),+lo.toFixed(6));
+  own(name,+la.toFixed(6),+lo.toFixed(6));
   pin?pin.setLatLng([la,lo]):pin=L.circleMarker([la,lo],{radius:9,color:'#fff',weight:3,fillColor:'#e5331f',fillOpacity:1}).addTo(map);
   if(zoom)map.setView([la,lo],zoom);
   const far=Math.abs(lo/15+new Date().getTimezoneOffset()/60)>2.5;
@@ -579,14 +597,14 @@ $('pick').onclick=async()=>{
   map.on('click',e=>{
     const{lat,lng}=e.latlng;if(!adding)return choose(PICK,lat,lng);
     const n=count($('addF').value,20);
-    st.mine=[...added(),[+lat.toFixed(6),+wrap(lng).toFixed(6),n]].slice(-200);st.hill=true;save();hills();
+    st.mine=[...added(),[+lat.toFixed(6),+wrap(lng).toFixed(6),n]].slice(-200);save();hills();
     $('mapmsg').textContent=`${n}층 건물을 넣었습니다. 더 넣거나, 끝났으면 ‘넣기 끝내기’를 누르세요.`;
   });
   paint();
 };
 $('add').onclick=()=>{adding=!adding;$('add').textContent=adding?'넣기 끝내기':'빠진 건물 넣기';$('add').setAttribute('aria-pressed',adding);
   $('mapmsg').textContent=adding?'빠진 아파트가 있는 자리를 지도에서 하나씩 누르세요.':'지도를 움직여 보고 싶은 곳을 누르세요.'};
-$('clr').onclick=()=>{st.mine=[];save();if(st.hill)hills();else paint();$('mapmsg').textContent='직접 넣은 건물을 모두 지웠습니다.'};
+$('clr').onclick=()=>{st.mine=[];save();hills();$('mapmsg').textContent='직접 넣은 건물을 모두 지웠습니다.'};
 $('find').onsubmit=async e=>{
   e.preventDefault();const q=$('q').value.trim(),m=$('mapmsg'),hits=$('hits');if(!q||!map)return;
   hits.replaceChildren();m.textContent='찾는 중입니다.';$('q').blur();
@@ -611,6 +629,7 @@ if(!window.claude?.use&&!matchMedia('(display-mode: standalone)').matches&&!navi
   addEventListener('appinstalled',()=>{$('install').hidden=true;$('how').textContent='설치했습니다. 홈 화면에서 여세요.'});
 }
 
+waiting=!window.claude?.use&&!!navigator.geolocation&&(st.i<0&&st.own.name==='내 위치'||!saved);
 list();calc();
 if(window.claude?.use)$('pick').hidden=true;
 if(window.claude?.use)$('geo').hidden=true;   // claude.ai는 페이지의 위치 접근을 막는다
