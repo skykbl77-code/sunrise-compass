@@ -2,7 +2,7 @@
 <html lang="ko"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>해돋이 나침반</title>
-<meta name="claude:search" content="A Korean-language sunrise compass. Pick a place and date and a round compass dial shows where on the horizon the sun will rise, with the sunrise time and a countdown. On a phone the dial turns with the device and the page changes from deep teal to coral when it points at the sunrise. A playable scene below shows the sun climbing over a sea horizon, with a time slider. A map lets a person tap or search for any place on its own web address, and on its own web address it can add the real mountain ridge and buildings in front of the viewer. Also known as a sunrise direction finder or sun compass.">
+<meta name="claude:search" content="A Korean-language sunrise compass. Pick a place and date and a round compass dial shows where on the horizon the sun will rise, with the sunrise time and a countdown. On a phone the dial turns with the device and the page changes from deep teal to coral when it points at the sunrise. A playable scene below shows the sun climbing over a sea horizon, with a time slider. A map lets a person tap or search for any place on its own web address, and on its own web address it can add the real mountain ridge and buildings in front, plus the weather forecast at sunrise of the viewer. Also known as a sunrise direction finder or sun compass.">
 <meta name="theme-color" content="#0c4a57">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png"><link rel="apple-touch-icon" href="icons/apple-180.png">
@@ -73,6 +73,14 @@ aside{display:grid;gap:20px;align-content:start}
     <div><dt>해 뜨는 방위</dt><dd id="az"></dd></div>
     <div><dt>밝아지기 시작</dt><dd id="dawn"></dd></div>
   </dl>
+  <section id="wx" hidden>
+    <h2 id="wxH" style="margin-bottom:4px"></h2><p id="wxP" class="soft" role="status"></p>
+    <dl id="wxD" style="margin-top:12px" hidden>
+      <div><dt>구름</dt><dd id="wxC"></dd></div><div><dt>비나 눈 올 확률</dt><dd id="wxR"></dd></div>
+      <div><dt>기온</dt><dd id="wxT"></dd></div><div><dt>바람</dt><dd id="wxW"></dd></div>
+    </dl>
+    <p class="soft" style="font-size:14px;margin-top:8px">예보: <a href="https://open-meteo.com/" style="color:inherit">Open-Meteo.com</a>. 약 1km 단위로 줄인 위치를 보내 받아 옵니다.</p>
+  </section>
   <div class="set">
     <label for="place">장소<select id="place"></select></label>
     <button id="geo">내 위치 사용</button>
@@ -195,6 +203,7 @@ function calc(){
   turn(shown);tick();face();aim();
   if(ridge&&ridgeKey!==hillKey(p,r.az))ridge=blocks=null;
   report();if(st.hill&&!window.claude?.use&&!r.never)hills();
+  weather();
 }
 function tick(){
   if(now.never){$('leftL').textContent='남은 시간';$('left').textContent='없음';return}
@@ -330,7 +339,7 @@ function report(msg){
     if(seen)for(let m=seen.m,ok=0;m<=seen.m+180;m+=S){ok=vis(m)?0:ok+1;if(ok*S>=3){msg+=` ${clock(now.t+(m-(ok-1)*S)*6e4)}쯤 건물이나 산에 다시 가려집니다.`;break}}
     if(noBld)msg+=' '+noBld;
   }
-  $('sim').max=END;if(msg)$('seen').textContent=msg;sky();paint();
+  $('sim').max=END;if(msg)$('seen').textContent=msg;sky();paint();forecast();
 }
 $('hill').onclick=()=>{st.hill=true;save();ridgeKey='';hills()};
 $('floor').onchange=e=>{st.floor=+e.target.value;st.floor=floor();save();e.target.value=st.floor;if(ridge)hills()};
@@ -387,6 +396,48 @@ function run(t){const v=+$('sim').value+Math.min(100,t-(pt||t))/1000*8;pt=t;$('s
 $('play').onclick=()=>{if(playing)return stop();if(+$('sim').value>=END-1)$('sim').value=-40;else if(!pt)$('sim').value=-40;pt=0;$('play').textContent='멈춤';playing=requestAnimationFrame(run)};
 $('sim').oninput=()=>{stop();pt=1;sky()};
 const ro=new ResizeObserver(()=>{if(now)sky()});ro.observe($('sky'));
+
+/* ---------- 해 뜰 때 날씨(Open-Meteo) ---------- */
+const wxGot=new Map();let wxKey='',wx=null;
+async function weather(){
+  const box=$('wx');wx=null;wxKey='';box.hidden=!!window.claude?.use||!!now.never||now.t<Date.now()-864e5;if(box.hidden)return;
+  $('wxH').textContent='해 뜰 때 날씨';$('wxD').hidden=true;
+  if(now.t>Date.now()+15*864e5){$('wxP').textContent='예보는 약 보름 앞까지만 나옵니다. 날짜가 가까워지면 다시 확인해 주세요.';return}
+  const p=place(),day=k=>new Date(now.t+k*864e5).toISOString().slice(0,10),key=[p.lat.toFixed(2),p.lon.toFixed(2),day(0)].join();wxKey=key;
+  let d=wxGot.get(key);
+  if(!d||Date.now()-d.at>18e5){
+    $('wxP').textContent='날씨를 받는 중입니다.';
+    try{
+      const v=await fetch('https://api.open-meteo.com/v1/forecast?'+new URLSearchParams({latitude:p.lat.toFixed(2),longitude:p.lon.toFixed(2),start_date:day(0),end_date:day(.5),timezone:'GMT',timeformat:'unixtime',wind_speed_unit:'ms',
+        hourly:'temperature_2m,apparent_temperature,precipitation_probability,cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high,visibility,wind_speed_10m'}),{signal:AbortSignal.timeout?.(15000)});
+      if(!v.ok)throw 0;const h=(await v.json()).hourly;if(!Array.isArray(h?.time))throw 0;
+      d={at:Date.now(),h};wxGot.set(key,d);
+    }catch{if(wxKey===key)$('wxP').textContent='날씨를 받지 못했습니다. 인터넷 연결을 확인하고 앱을 다시 열어 주세요.';return}
+  }
+  if(wxKey!==key)return;wx=d.h;forecast();
+}
+function forecast(){                    // 산이나 건물 계산을 했으면 해가 실제로 보이는 시각의 날씨
+  if(!wx||now.never)return;
+  const late=seen&&seen.m>=1.5?seen.m:0,t=(now.t+late*6e4)/1e3,i=wx.time.reduce((b,v,j)=>Math.abs(v-t)<Math.abs(wx.time[b]-t)?j:b,0);
+  if(Math.abs(wx.time[i]-t)>5400){$('wxP').textContent='이 시각의 예보가 없습니다.';$('wxD').hidden=true;return}
+  const g=k=>{const v=wx[k]?.[i];return typeof v==='number'?v:null},n=(v,u,f=0)=>v===null?'없음':v.toFixed(f).replace(/^-0$/,'0')+u;
+  const low=g('cloud_cover_low'),mid=g('cloud_cover_mid'),high=g('cloud_cover_high'),all=g('cloud_cover'),rain=g('precipitation_probability'),vis=g('visibility'),feel=g('apparent_temperature'),temp=g('temperature_2m');
+  // 낮은 구름은 수평선의 해를 거의 가리고, 높고 얇은 구름은 오히려 노을을 만든다
+  const block=low===null?all:Math.min(100,low+(mid||0)*.6+(high||0)*.15);
+  let head='해 뜰 때 날씨',why='';
+  if(block!==null){
+    if(rain>=60)[head,why]=['해를 보기 어렵겠습니다','비나 눈이 올 가능성이 높습니다.'];
+    else if(block>=75)[head,why]=['해를 보기 어렵겠습니다',low>=50?'낮은 구름이 많습니다.':'구름이 많습니다.'];
+    else if(vis!==null&&vis<3000)[head,why]=['안개로 흐릴 수 있습니다',`보이는 거리가 약 ${(vis/1000).toFixed(1)}km입니다.`];
+    else if(block>=35)[head,why]=['구름 사이로 볼 수 있겠습니다','구름이 어디에 끼느냐에 달려 있습니다.'];
+    else[head,why]=['해가 잘 보이겠습니다',high>=30?'높은 구름이 있어 하늘빛이 고울 수 있습니다.':'해를 가릴 구름이 적습니다.'];
+  }
+  $('wxH').textContent=head;
+  $('wxP').textContent=`${clock(wx.time[i]*1e3)} 예보입니다. ${why}`+(now.t-Date.now()>4*864e5?' 아직 날짜가 멀어 바뀔 수 있습니다.':'');
+  $('wxC').textContent=n(all,'%');$('wxR').textContent=n(rain,'%');$('wxW').textContent=n(g('wind_speed_10m'),'m/s',1);
+  $('wxT').textContent=n(temp,'°')+(feel!==null&&temp!==null&&Math.abs(feel-temp)>=2?` (체감 ${n(feel,'°')})`:'');
+  $('wxD').hidden=false;
+}
 
 let live=false,hit=false,tilt=false,rough=false;
 const text=(i,s)=>{if($(i).textContent!==s)$(i).textContent=s};
@@ -546,6 +597,7 @@ list();calc();
 if(window.claude?.use)$('pick').hidden=true;
 if(window.claude?.use)$('geo').hidden=true;   // claude.ai는 페이지의 위치 접근을 막는다
 else if(st.i<0&&st.own.name==='내 위치'||!saved)$('geo').click();   // 열자마자 내 위치를 잡는다. 다른 장소를 골라 둔 사람은 그대로 둔다
+let hid=0;document.addEventListener('visibilitychange',()=>{if(document.hidden)hid=Date.now();else if(hid&&Date.now()-hid>6e5)calc()});   // 10분 넘게 떠나 있었으면 새로 계산
 setInterval(()=>{if(!st.date&&now.t<=Date.now()||now.never)calc();else tick()},15000);
 }
 </script></body></html>
