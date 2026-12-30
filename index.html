@@ -177,30 +177,53 @@ function face(){
     if(hit&&!was)try{navigator.vibrate?.(80)}catch{}
     text('say',tilt?'휴대폰을 눕혀 주세요':hit?'이쪽에서 해가 뜹니다':`${df>0?'오른쪽':'왼쪽'}으로 ${n}°`);
     text('mid',`${Math.round(mod(shown))%360}°`);text('mid2',nameOf(shown));
-    text('sub',rough?'센서가 부정확합니다. 휴대폰을 8자로 몇 번 돌려 주세요.':when);
+    text('sub',rough?'주변 자기장 때문에 방향이 부정확합니다. 금속·전자제품에서 떨어져 8자로 돌려 주세요.':when);
   }else{hit=false;text('say',`${nameOf(now.az)}쪽에서 뜹니다`);text('sub',when+' · 위가 북쪽인 그림입니다');text('mid',`${Math.round(now.az)%360}°`);text('mid2','해 방위')}
   document.body.classList.toggle('hit',hit);
 }
 
 /* ---------- 휴대폰 방향 센서 ---------- */
-let goal=null,abs=false,raf=0;
+// 자기장 센서(절대 방위)는 주변 금속 때문에 크게 흔들리지만 자이로(상대 회전)는 매끄럽다.
+// 실제 회전은 자이로를 따르고, 북쪽이 어디인지는 자기장 값을 몇 초에 걸쳐 평균 내어 맞춘다.
+let rel=null,relAt=0,off=0,n=0,magAt=0,wob=0,raw=0,goal=0,prev=0,moving=false,abs=false,raf=0;
+const gyro=()=>rel!==null&&performance.now()-relAt<1000;
 function onTurn(e){
+  const t=performance.now(),flat=Math.cos((e.beta||0)*R)*Math.cos((e.gamma||0)*R);   // 1이면 화면이 하늘을 향함
+  const ios=typeof e.webkitCompassHeading==='number';
+  const isAbs=!ios&&(e.type==='deviceorientationabsolute'||e.absolute);
+  if(e.alpha==null&&!ios)return;
+  if(isAbs){if(e.type==='deviceorientationabsolute')abs=true;else if(abs)return}
+  tilt=flat<(tilt?.5:.4);
+  if(tilt&&live){rel=null;face();return}                       // 세워 들면 값이 튀므로 마지막 방향을 유지
+  if(!isAbs&&e.alpha!=null){                                   // 자이로 기준 방향
+    if(rel===null&&live){off=wrap(goal-(360-e.alpha));n=Math.min(n,20)}   // 다시 눕히면 보던 방향에서 이어 감
+    rel=360-e.alpha;relAt=t;
+    if(live)raw=mod(rel+off);
+  }
   let h;
-  if(typeof e.webkitCompassHeading==='number'){                 // 아이폰
-    if(e.webkitCompassAccuracy<0&&e.webkitCompassHeading<0)return;
-    h=e.webkitCompassHeading;rough=e.webkitCompassAccuracy<0||e.webkitCompassAccuracy>25;
-  }else if((e.type==='deviceorientationabsolute'||e.absolute)&&e.alpha!=null){   // 안드로이드
-    if(e.type==='deviceorientationabsolute')abs=true;else if(abs)return;
-    h=360-e.alpha;
-  }else return;
+  if(ios){if(e.webkitCompassHeading<0)return;h=e.webkitCompassHeading}else if(isAbs)h=360-e.alpha;else return;
   const scr=screen.orientation?.angle??window.orientation??0;
-  const up=Math.cos((e.beta||0)*R)*Math.cos((e.gamma||0)*R);   // 1이면 화면이 하늘을 향함
-  tilt=up<(tilt?.5:.4);
-  goal=mod(h+scr+decl);                        // 자북 → 진북 보정
-  if(!live){live=true;shown=goal;$('start').hidden=true;$('note').textContent='휴대폰을 눕혀 들고 화면 위쪽 삼각형에 붉은 해를 맞추세요. 자석 케이스와 금속은 멀리해 주세요.'}
-  raf||=requestAnimationFrame(step);
+  h=mod(h+decl);                                               // 자북 → 진북 보정
+  if(gyro()){
+    const err=wrap(h-rel-off),dt=Math.min(.2,(t-(magAt||t))/1000);n++;
+    if(n===1)off=wrap(h-rel);
+    else off=wrap(off+Math.max(-40,Math.min(40,err))*Math.max(1/n,1-Math.exp(-dt/5)));
+    raw=mod(rel+off);wob+=(Math.abs(err)-wob)*(1-Math.exp(-dt/3));
+  }else{wob+=(Math.abs(wrap(h-goal))-wob)*.02;raw=h}
+  magAt=t;rough=wob>(rough?10:15)||(ios&&(e.webkitCompassAccuracy<0||e.webkitCompassAccuracy>30));
+  if(!live){live=true;goal=raw;shown=mod(raw+scr);$('start').hidden=true;$('note').textContent='휴대폰을 눕혀 들고 몸을 천천히 돌리세요. 원판이 함께 돌고, 붉은 해가 위쪽 삼각형에 오면 그쪽이 해 뜨는 방향입니다.';turn(shown)}
+  face();raf||=requestAnimationFrame(step);
 }
-function step(){raf=0;if(!live)return;const d=wrap(goal-shown);turn(mod(shown+(Math.abs(d)<.1?d:d*.2)));face();if(Math.abs(d)>=.1)raf=requestAnimationFrame(step)}
+// 자이로가 있으면 바로 따라가고, 없으면 떨림을 천천히 평균 낸다. 1.5° 넘게 벗어나야 그림을 움직인다.
+function step(t){
+  const dt=Math.min(.1,(t-(prev||t))/1000);prev=t;
+  const e=wrap(raw-goal),tau=gyro()?.05:.06+1/(1+(e/12)**2);
+  goal=mod(goal+e*(1-Math.exp(-dt/tau)));
+  const d=wrap(goal+(screen.orientation?.angle??window.orientation??0)-shown);
+  if(Math.abs(d)>1.5)moving=true;else if(Math.abs(d)<.2)moving=false;
+  if(moving){turn(mod(shown+d*(1-Math.exp(-dt/.08))));face()}
+  raf=requestAnimationFrame(step);
+}
 let perms=null,motion='';
 if(window.claude?.use)claude.use('permissions').then(async p=>{perms=p;motion=await p?.state?.('motion')}).catch(()=>{});
 const NOPE='여기서는 방향 센서를 쓸 수 없습니다. 휴대폰의 Safari나 Chrome에서 이 페이지를 열어 주세요. 그림의 각도를 일반 나침반과 함께 써도 됩니다.';
