@@ -57,6 +57,7 @@ aside{display:grid;gap:20px;align-content:start}
   <div class="simbar"><button id="play">재생</button><div><strong id="simT"></strong><span id="simS" class="soft"></span></div></div>
   <input id="sim" type="range" min="-40" max="80" step="0.01" value="12" aria-label="시각 조절">
   <div id="hillbox" style="margin:6px 0 12px;display:grid;gap:10px"><label for="floor" class="soft" style="font-size:14px;display:grid;gap:4px">내가 있는 층 (땅 위나 1층이면 1)<input id="floor" type="number" inputmode="numeric" min="1" max="120" value="1"></label>
+  <label for="apt" class="soft" style="font-size:14px;display:grid;gap:4px">높이를 모르는 아파트를 몇 층으로 볼까요<input id="apt" type="number" inputmode="numeric" min="1" max="120" value="15"></label>
   <button id="hill">앞의 산과 건물까지 계산하기</button></div>
   <p id="seen" role="status" style="margin-bottom:8px" hidden></p>
   <p class="soft" style="font-size:14px"><span id="cap"></span> 해는 실제보다 크게 그렸고, 점선은 해가 지나가는 길입니다.</p>
@@ -77,6 +78,9 @@ aside{display:grid;gap:20px;align-content:start}
       <div id="hits"></div>
       <div id="map" aria-label="지도. 보고 싶은 곳을 누르세요"></div>
       <p id="mapmsg" class="soft" role="status" style="font-size:14px">지도를 움직여 보고 싶은 곳을 누르세요.</p>
+      <p id="key" class="soft" style="font-size:14px" hidden>색칠된 건물이 계산에 들어간 건물입니다. 진한 청록은 높은 건물, 연한 색은 낮은 건물, 주황은 높이를 추정한 건물, 빨강은 직접 넣은 건물입니다.</p>
+      <div class="two"><label for="addF">빠진 건물 층수<input id="addF" type="number" inputmode="numeric" min="1" max="120" value="20"></label><button id="add" aria-pressed="false" style="align-self:end">빠진 건물 넣기</button></div>
+      <button id="clr" hidden>직접 넣은 건물 모두 지우기</button>
     </div>
     <p id="near" class="soft" style="font-size:14px">가까운 도시를 고르면 됩니다. 수십 km 차이로는 방향이 1°도 달라지지 않습니다.</p>
     <label for="date">날짜<input id="date" type="date" min="1950-01-01" max="2099-12-31"></label>
@@ -239,12 +243,13 @@ async function ridgeFor(p,from,to,up){
    건물마다 높이(0.1m, u16, 맨 위 비트는 추정값), 꼭짓점 수(u16), 첫 좌표와 차이값(i16, 조각 너비의 1/16384) */
 const BIN=.05;let index=null;
 function profile(p,from,to,eye,ground){          // 방위 0.05°마다 건물이 가리는 가장 높은 각도
-  const len=Math.ceil((to-from)/BIN)+1,ang=new Float32Array(len),far=new Float32Array(len),tall=new Float32Array(len),guess=new Uint8Array(len),me={from,ang,far,tall,guess,n:0};
-  me.add=async(E,S,H,est)=>{                      // E, S: 꼭짓점까지 동쪽, 북쪽 거리(m)
+  const len=Math.ceil((to-from)/BIN)+1,ang=new Float32Array(len),far=new Float32Array(len),tall=new Float32Array(len),guess=new Uint8Array(len),me={from,ang,far,tall,guess,n:0,high:0,near:[]};
+  me.add=async(E,S,H,est,own)=>{                      // E, S: 꼭짓점까지 동쪽, 북쪽 거리(m)
     const n=E.length;let inside=false,near=1e9;
     for(let i=0,j=n-1;i<n;j=i++){near=Math.min(near,Math.hypot(E[i],S[i]));if(S[i]>0!==S[j]>0&&0<(E[j]-E[i])*(0-S[i])/(S[j]-S[i])+E[i])inside=!inside}
     if(inside||near>2500)return;                  // 내가 들어 있는 건물은 뺀다
     me.n++;
+    if(near<700){if(H>=15&&near<500)me.high++;me.near.push([E.map((v,i)=>[p.lat+S[i]/111195,p.lon+v/(111195*Math.cos(p.lat*R))]),H,est,own])}
     const base=await ground(p.lat+S[0]/111195,p.lon+E[0]/(111195*Math.cos(p.lat*R)))+H-eye;
     if(base<=0)return;
     for(let i=0,j=n-1;i<n;j=i++){
@@ -270,21 +275,26 @@ async function fromGov(p,w){
 }
 /* OpenStreetMap 건물(Overpass). 정확한 좌표 대신 약 100m 단위로 줄인 좌표를 보낸다 */
 const osmGot=new Map();
+const APIS=['https://overpass-api.de/api/interpreter','https://overpass.private.coffee/api/interpreter'];
 async function fromOsm(p,w){
   const c=p.lat.toFixed(3)+','+p.lon.toFixed(3);
   if(!osmGot.has(c)){
-    const v=await fetch('https://overpass-api.de/api/interpreter',{method:'POST',body:new URLSearchParams({data:`[out:json][timeout:25];wr["building"](around:1300,${c});out geom qt 12000;`}),signal:AbortSignal.timeout?.(30000)});
-    if(!v.ok)throw Error(v.status);const d=await v.json();if(!Array.isArray(d.elements)||d.remark)throw Error('overpass');osmGot.set(c,d.elements);
+    let bad;
+    for(const u of APIS)try{
+      const v=await fetch(u,{method:'POST',body:new URLSearchParams({data:`[out:json][timeout:20];wr["building"](around:1300,${c});out geom qt 12000;`}),signal:AbortSignal.timeout?.(22000)});
+      if(!v.ok)throw Error(v.status);const d=await v.json();if(!Array.isArray(d.elements)||d.remark)throw Error('overpass');osmGot.set(c,d.elements);break;
+    }catch(e){bad=e}
+    if(!osmGot.has(c))throw bad;
   }
   let used=0,flats=0;const kx=111195*Math.cos(p.lat*R);
   for(const e of osmGot.get(c)){
     const t=e.tags||{},hm=parseFloat(t.height),lv=parseFloat(t['building:levels']);
     const H=hm>1&&hm<700?hm:lv>0&&lv<200?lv*2.9+1:0;
-    if(!H){if(t.building==='apartments')flats++;else if(!/^(house|detached|commercial|retail|industrial|school|church|yes)$/.test(t.building))continue}
-    if(!H&&t.building==='apartments')continue;      // 높이를 모르는 아파트는 짐작하지 않고 수만 알린다
+    const isApt=t.building==='apartments'||/아파트|^\d{3,4}동?$/.test(t.name||'');
+    if(!H&&isApt)flats++;
     for(const g of e.geometry?[e.geometry]:(e.members||[]).filter(m=>m.role==='outer'&&m.geometry).map(m=>m.geometry)){
       const q=g.filter(Boolean);if(q.length<4)continue;
-      await w.add(q.map(v=>(v.lon-p.lon)*kx),q.map(v=>(v.lat-p.lat)*111195),H||3.5,!H);used++;
+      await w.add(q.map(v=>(v.lon-p.lon)*kx),q.map(v=>(v.lat-p.lat)*111195),H||(isApt?aptF()*2.9+1:3.5),!H);used++;
     }
   }
   return{used,flats};
@@ -293,25 +303,31 @@ let ridge=null,blocks=null,noBld='',ridgeKey='',seen=null,END=80;
 const bin=a=>Math.round(mod(a-blocks.from)/BIN),wall=a=>blocks&&blocks.ang[bin(a)]||0,top2=a=>Math.max(crest(a),wall(a));
 const crest=a=>{if(!ridge)return 0;const i=(ridge[0][0]+mod(a-ridge[0][0])-ridge[0][0])*2,j=Math.floor(i);return j+1>=ridge.length?0:ridge[j][1]*(1-i+j)+ridge[j+1][1]*(i-j)};
 const clock=ms=>new Intl.DateTimeFormat('ko-KR',{timeZone:place().tz,hour:'numeric',minute:'2-digit'}).format(ms);
+const count=(v,d)=>Math.max(1,Math.min(120,Math.round(+v||d))),aptF=()=>count(st.apt,15),added=()=>Array.isArray(st.mine)?st.mine:[];
 const floor=()=>Math.max(1,Math.min(120,Math.round(+st.floor||1)));
-const hillKey=(p,az)=>[p.lat,p.lon,Math.round(az),floor()].join();
+const hillKey=(p,az)=>[p.lat,p.lon,Math.round(az),floor(),aptF(),JSON.stringify(added())].join();
 async function hills(){
   const p=place(),span=Math.round(now.az),key=hillKey(p,now.az);
   if(key===ridgeKey)return;
   ridge=blocks=seen=null;noBld='';ridgeKey=key;report('산과 건물 높이를 읽는 중입니다.');
   try{
     const v=await ridgeFor(p,span-55,span+140,(floor()-1)*2.9+1.6),w=profile(p,span-55,span+140,v.eye,v.ground);let gov='';
+    for(const[la,lo,n]of added()){                 // 직접 넣은 건물은 지름 30m로 본다
+      const E=[],S=[],x=(lo-p.lon)*111195*Math.cos(p.lat*R),y=(la-p.lat)*111195;
+      for(let i=0;i<12;i++){E.push(x+15*Math.sin(i*30*R));S.push(y+15*Math.cos(i*30*R))}
+      await w.add(E,S,n*2.9+1,0,1);
+    }
     try{await fromGov(p,w)}catch{gov='공공 건물 자료를 받지 못했습니다. '}
     if(ridgeKey!==key)return;
     const mine=w.n;ridge=v.out;blocks=w;noBld=gov+(mine?`건물 ${mine.toLocaleString()}동을 반영했고, 지도에서 더 찾는 중입니다.`:'지도에서 건물을 찾는 중입니다.');report();
     let more;
-    try{const o=await fromOsm(p,w);more=gov+(w.n?`건물 ${w.n.toLocaleString()}동을 반영했습니다`+(mine&&o.used?`(공공 자료 ${mine.toLocaleString()}, 지도 ${(w.n-mine).toLocaleString()}, 겹칠 수 있음).`:'.'):'둘레에 건물 자료가 없어 산만 계산했습니다.')+(o.flats?` 높이를 몰라 뺀 아파트가 ${o.flats}동 있습니다.`:'')}
+    try{const o=await fromOsm(p,w);more=gov+(w.n?`건물 ${w.n.toLocaleString()}동을 반영했습니다`+(mine&&o.used?`(공공 자료 ${mine.toLocaleString()}, 지도 ${(w.n-mine).toLocaleString()}, 겹칠 수 있음).`:'.'):'둘레에 건물 자료가 없어 산만 계산했습니다.')+(o.flats?` 높이를 모르는 아파트 ${o.flats}동은 ${aptF()}층으로 추정했습니다.`:'')}
     catch{more=gov+(mine?`건물 ${mine.toLocaleString()}동을 반영했습니다. 지도에서 더 찾지는 못했습니다.`:'건물 자료를 받지 못해 산만 계산했습니다. 잠시 뒤 새로고침해 보세요.')}
-    if(ridgeKey===key){noBld=more;report()}
+    if(ridgeKey===key){noBld=more+(w.high?'':' 둘레 500m에 높은 건물 자료가 없습니다. 아파트가 있는 곳이라면 지도에서 ‘빠진 건물 넣기’로 넣어 주세요.');report()}
   }catch{if(ridgeKey===key){ridgeKey='';report('지형 자료를 받지 못했습니다. 인터넷 연결을 확인하고 다시 눌러 주세요.')}}
 }
 function report(msg){
-  const on=!!ridge&&!now.never;END=80;seen=null;$('seen').hidden=!on&&!msg;$('hillbox').hidden=!!window.claude?.use;$('hill').hidden=on;if(document.activeElement!==$('floor'))$('floor').value=floor();
+  const on=!!ridge&&!now.never;END=80;seen=null;$('seen').hidden=!on&&!msg;$('hillbox').hidden=!!window.claude?.use;$('hill').hidden=on;if(document.activeElement!==$('apt'))$('apt').value=aptF();if(document.activeElement!==$('floor'))$('floor').value=floor();
   $('cap').textContent=on?(blocks?.n?'맑은 날의 모습입니다. 나무는 빠져 있고, 높이를 모르는 작은 건물은 3.5m로 넣었습니다. 건물: 국토교통부 GIS건물통합정보(2026.12), © OpenStreetMap. 지형: Mapzen Terrain Tiles.':'맑은 날, 지형만 넣은 모습입니다. 건물과 나무는 빠져 있습니다. 지형: Mapzen Terrain Tiles.'):'맑은 날 바다에서 보는 모습입니다.'+(window.claude?.use?'':' 산과 건물을 넣으면 이 근처의 지형과 건물 자료를 AWS, GitHub, OpenStreetMap에서 받아 옵니다.');
   if(on){
     const p=place();
@@ -328,10 +344,20 @@ function report(msg){
     if(seen)for(let m=seen.m,ok=0;m<=seen.m+180;m+=S){ok=vis(m)?0:ok+1;if(ok*S>=3){msg+=` ${clock(now.t+(m-(ok-1)*S)*6e4)}쯤 건물이나 산에 다시 가려집니다.`;break}}
     if(noBld)msg+=' '+noBld;
   }
-  $('sim').max=END;if(msg)$('seen').textContent=msg;sky();
+  $('sim').max=END;if(msg)$('seen').textContent=msg;sky();paint();
 }
 $('hill').onclick=()=>{st.hill=true;save();ridgeKey='';hills()};
 $('floor').onchange=e=>{st.floor=+e.target.value;st.floor=floor();save();e.target.value=st.floor;if(ridge)hills()};
+$('apt').onchange=e=>{st.apt=count(e.target.value,15);save();e.target.value=st.apt;if(ridge)hills()};
+let map=null,pin=null,layer=null;
+function paint(){                       // 계산에 들어간 건물을 지도에 색칠
+  $('clr').hidden=!added().length;$('key').hidden=!blocks;
+  if(!map)return;
+  layer?.remove();layer=null;if(!blocks)return;
+  layer=L.layerGroup(blocks.near.map(([q,H,est,own])=>L.polygon(q,{interactive:false,weight:1,color:own?'#e5331f':est?'#d2592b':'#0c4a57',fillColor:own?'#e5331f':est?'#ff8f66':H>=15?'#0c4a57':'#6fa3ad',fillOpacity:H>=15?.75:.4}))).addTo(map);
+  const p=place();if(pin)pin.setLatLng([p.lat,p.lon]);else pin=L.circleMarker([p.lat,p.lon],{radius:9,color:'#fff',weight:3,fillColor:'#e5331f',fillOpacity:1}).addTo(map);
+  pin.bringToFront();
+}
 let shift=0;
 function aim(){                         // 표에 나온 일출 시각에 정확히 해 윗부분이 닿도록 맞춤
   shift=0;if(now.never)return;const p=place();
@@ -475,7 +501,7 @@ $('geo').onclick=()=>{
   try{navigator.geolocation.getCurrentPosition(p=>{b.disabled=false;b.textContent='내 위치 새로고침';own('내 위치',p.coords.latitude,p.coords.longitude)},fail,{timeout:15000,maximumAge:3e5})}catch{fail()}
 };
 /* 지도와 이름 검색(OpenStreetMap). 처음 열 때만 불러온다 */
-let map=null,pin=null;
+let adding=false;
 const PICK='지도에서 고른 곳';
 function choose(name,la,lo,zoom){
   lo=wrap(lo);if(Math.abs(la)>85)return;
@@ -493,11 +519,20 @@ $('pick').onclick=async()=>{
   try{if(!window.L)await Promise.all([load('link',{rel:'stylesheet',href:'vendor/leaflet.css'}),load('script',{src:'vendor/leaflet.js'})])}
   catch{$('mapmsg').textContent='지도를 불러오지 못했습니다. 인터넷 연결을 확인하고 다시 열어 주세요.';return}
   if(map)return;
-  map=L.map('map').setView([p.lat,p.lon],13);
+  map=L.map('map',{preferCanvas:true}).setView([p.lat,p.lon],blocks?16:13);
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}).addTo(map)
     .on('tileerror',()=>{if(!pin)$('mapmsg').textContent='지도 그림 일부를 받지 못했습니다. 이름으로 검색해 보세요.'});
-  map.on('click',e=>choose(PICK,e.latlng.lat,e.latlng.lng));
+  map.on('click',e=>{
+    const{lat,lng}=e.latlng;if(!adding)return choose(PICK,lat,lng);
+    const n=count($('addF').value,20);
+    st.mine=[...added(),[+lat.toFixed(6),+wrap(lng).toFixed(6),n]].slice(-200);st.hill=true;save();hills();
+    $('mapmsg').textContent=`${n}층 건물을 넣었습니다. 더 넣거나, 끝났으면 ‘넣기 끝내기’를 누르세요.`;
+  });
+  paint();
 };
+$('add').onclick=()=>{adding=!adding;$('add').textContent=adding?'넣기 끝내기':'빠진 건물 넣기';$('add').setAttribute('aria-pressed',adding);
+  $('mapmsg').textContent=adding?'빠진 아파트가 있는 자리를 지도에서 하나씩 누르세요.':'지도를 움직여 보고 싶은 곳을 누르세요.'};
+$('clr').onclick=()=>{st.mine=[];save();if(st.hill)hills();else paint();$('mapmsg').textContent='직접 넣은 건물을 모두 지웠습니다.'};
 $('find').onsubmit=async e=>{
   e.preventDefault();const q=$('q').value.trim(),m=$('mapmsg'),hits=$('hits');if(!q||!map)return;
   hits.replaceChildren();m.textContent='찾는 중입니다.';$('q').blur();
