@@ -410,9 +410,9 @@ async function weather(){
     try{
       const v=await fetch('https://api.open-meteo.com/v1/forecast?'+new URLSearchParams({latitude:p.lat.toFixed(2),longitude:p.lon.toFixed(2),start_date:day(0),end_date:day(.5),timezone:'GMT',timeformat:'unixtime',wind_speed_unit:'ms',
         hourly:'temperature_2m,apparent_temperature,precipitation_probability,cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high,visibility,wind_speed_10m'}),{signal:AbortSignal.timeout?.(15000)});
-      if(!v.ok)throw 0;const h=(await v.json()).hourly;if(!Array.isArray(h?.time))throw 0;
+      if(!v.ok)throw v.status;const h=(await v.json()).hourly;if(!Array.isArray(h?.time))throw 0;
       d={at:Date.now(),h};wxGot.set(key,d);
-    }catch{if(wxKey===key)$('wxP').textContent='날씨를 받지 못했습니다. 인터넷 연결을 확인하고 앱을 다시 열어 주세요.';return}
+    }catch(e){if(wxKey===key)$('wxP').textContent=e===429?'무료 날씨 서버에 요청이 몰려 지금은 받을 수 없습니다. 와이파이나 데이터로 바꿔 보거나 나중에 다시 열어 주세요.':'날씨를 받지 못했습니다. 인터넷 연결을 확인하고 앱을 다시 열어 주세요.';return}
   }
   if(wxKey!==key)return;wx=d.h;forecast();
 }
